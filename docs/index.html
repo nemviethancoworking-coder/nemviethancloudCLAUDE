@@ -77,7 +77,8 @@ td.num{font-variant-numeric:tabular-nums;white-space:nowrap}
 .cmp .col h3{margin:0 0 6px;font-size:.8rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
 .cmp .row{display:flex;justify-content:space-between;font-variant-numeric:tabular-nums;padding:2px 0}
 .moves{display:flex;flex-wrap:wrap;gap:6px}
-.up{color:var(--good)} .down{color:var(--bad)}
+.up{color:var(--good)} .down{color:var(--bad)} .mid{color:var(--unk)}
+.pill.vip{background:var(--accent);color:var(--surface)}
 .kpi small{display:block;margin-top:6px;font-size:.78rem;color:var(--muted);font-weight:500}
 .tag{font-size:.7rem;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
 details summary{cursor:pointer;color:var(--accent);font-size:.8rem}
@@ -144,7 +145,7 @@ a{color:var(--accent)}
 
   <section class="panel" id="cost-panel" aria-label="Chi phí quảng cáo Facebook cho mỗi lead">
     <h2>Chi phí quảng cáo Facebook / lead <span class="tag">theo chấm lần 2</span></h2>
-    <p class="muted" style="margin:0;font-size:.85rem">Chi phí lấy từ sheet “Báo Cáo Quảng Cáo 2026” (cột Ngân sách của từng page), chia cho số lead ngon / dở của lần chấm lại sau 7 ngày. Tổng chi phí lead ngon / dở = chi phí chia theo tỉ lệ số lead ngon và dở (cộng lại bằng chi phí). Livestream tính vào page Nệm Việt Hàn. Không tính lead lỗi AI và lead Zalo / kênh khác. Page không có chi phí để trống.</p>
+    <p class="muted" style="margin:0;font-size:.85rem">Chi phí lấy từ sheet “Báo Cáo Quảng Cáo 2026” (cột Ngân sách của từng page), chia cho số lead ngon / dở của lần chấm lại sau 7 ngày. Từ ngày 04/12 (chấm lần 2 ngày 11/12) lần 2 chấm theo bộ tiêu chí “CHẤM LEAD LẦN 2”: lead dở tách thành Cần chăm thêm và Cùi bắp. Tổng chi phí lead ngon / dở = chi phí chia theo tỉ lệ số lead ngon và dở (cộng lại bằng chi phí). Livestream tính vào page Nệm Việt Hàn. Không tính lead lỗi AI và lead Zalo / kênh khác. Page không có chi phí để trống.</p>
     <div id="cost"><p class="muted">Chưa có dữ liệu.</p></div>
   </section>
 
@@ -200,6 +201,10 @@ const state = { days: [], leads: [], day: null, filter: "Tất cả", page: "", 
 const NONE = "__none";
 const gOf = (l) => String(l["Nhóm"] || "").trim() || NONE;
 const NOT_L1 = "Không có ở lần 1";
+// Từ 11/12/2026 lần 2 chấm 3 mức theo tab "CHẤM LEAD LẦN 2": Ngon / Cần chăm thêm / Cùi bắp (+ nhãn VIP, điểm)
+const pillCls = (k) => (k === "Ngon" ? "Ngon" : k === "Dở" || k === "Cùi bắp" ? "Dở" : "other");
+const diemTxt = (v) => { const s = String(v ?? "").trim(); return !s ? "" : isFinite(Number(s)) ? `${Number(s) > 0 ? "+" : ""}${s} điểm` : s; };
+const cnt3 = (v) => (String(v ?? "").trim() === "" ? "–" : num(v));
 const isL1 = (l) => l["Kết luận"] !== NOT_L1;
 const hasL2 = (l) => !!String(l["Thay đổi"] || "").trim();
 const MOVES = ["Lên mức", "Xuống mức", "Giữ nguyên", "Chỉ có lần 2", "Không thấy ở lần 2", "Lần 2 lỗi AI"];
@@ -369,9 +374,9 @@ function costSplit(r) {
 }
 function costRow(r, total) {
   const sp = costSplit(r);
-  return `<tr${total ? ' style="font-weight:600"' : ""}><td>${esc(r["Page"])}</td><td class="num">${vnd(r["Chi phí"])}</td><td class="num">${num(r["Lead (lần 2)"])}</td><td class="num up">${num(r["Ngon (lần 2)"])}</td><td class="num down">${num(r["Dở (lần 2)"])}</td><td class="num">${vnd(r["Chi phí/lead ngon"])}</td><td class="num">${vnd(r["Chi phí/lead dở"])}</td><td class="num">${vnd(r["Chi phí/lead"])}</td><td class="num up">${vnd(sp.ngon)}</td><td class="num down">${vnd(sp.do)}</td><td class="muted" style="font-size:.8rem">${esc(r["Ghi chú"])}</td></tr>`;
+  return `<tr${total ? ' style="font-weight:600"' : ""}><td>${esc(r["Page"])}</td><td class="num">${vnd(r["Chi phí"])}</td><td class="num">${num(r["Lead (lần 2)"])}</td><td class="num up">${num(r["Ngon (lần 2)"])}</td><td class="num down">${num(r["Dở (lần 2)"])}</td><td class="num mid">${cnt3(r["Cần chăm thêm (lần 2)"])}</td><td class="num down">${cnt3(r["Cùi bắp (lần 2)"])}</td><td class="num">${vnd(r["Chi phí/lead ngon"])}</td><td class="num">${vnd(r["Chi phí/lead dở"])}</td><td class="num">${vnd(r["Chi phí/lead cần chăm"])}</td><td class="num">${vnd(r["Chi phí/lead cùi bắp"])}</td><td class="num">${vnd(r["Chi phí/lead"])}</td><td class="num up">${vnd(sp.ngon)}</td><td class="num down">${vnd(sp.do)}</td><td class="muted" style="font-size:.8rem">${esc(r["Ghi chú"])}</td></tr>`;
 }
-const COST_HEAD = `<thead><tr><th>Page</th><th>Chi phí</th><th>Lead</th><th>Ngon</th><th>Dở</th><th>Chi phí / lead ngon</th><th>Chi phí / lead dở</th><th>Chi phí / lead</th><th>Tổng chi phí lead ngon</th><th>Tổng chi phí lead dở</th><th>Ghi chú</th></tr></thead>`;
+const COST_HEAD = `<thead><tr><th>Page</th><th>Chi phí</th><th>Lead</th><th>Ngon</th><th>Dở (chăm + cùi bắp)</th><th>Cần chăm thêm</th><th>Cùi bắp</th><th>Chi phí / lead ngon</th><th>Chi phí / lead dở</th><th>Chi phí / lead cần chăm</th><th>Chi phí / lead cùi bắp</th><th>Chi phí / lead</th><th>Tổng chi phí lead ngon</th><th>Tổng chi phí lead dở</th><th>Ghi chú</th></tr></thead>`;
 function renderCost() {
   // Ngày đang chọn chưa có chi phí (chỉ tính sau khi chấm lần 2, tức trễ 7 ngày) -> hiện ngày gần nhất đã có số
   const totals = (state.cost || []).filter((r) => r["Page"] === "TỔNG FB").sort((a, b) => a._k.localeCompare(b._k));
@@ -388,12 +393,12 @@ function renderCost() {
     html = `<p class="muted" style="margin:0">Chưa có ngày nào có chi phí / lead. Số được tính cùng lúc chấm lần 2 (7h sáng).</p>`;
   } else {
     const k = (label, v, cls) => `<div class="kpi ${cls || ""}"><span>${label}</span><b>${v}</b></div>`;
-    html += `<div class="kpis">${k("Chi phí Facebook · " + fmtDay(day).slice(0, 5), vnd(tot["Chi phí"]))}${k("Chi phí / 1 lead ngon", vnd(tot["Chi phí/lead ngon"]) + `<small>Tổng chi phí lead ngon: ${vnd(costSplit(tot).ngon)}</small>`, "good")}${k("Chi phí / 1 lead dở", vnd(tot["Chi phí/lead dở"]) + `<small>Tổng chi phí lead dở: ${vnd(costSplit(tot).do)}</small>`, "bad")}${k("Chi phí / 1 lead", vnd(tot["Chi phí/lead"]))}${k("Ngon / tổng lead", `${num(tot["Ngon (lần 2)"])} / ${num(tot["Lead (lần 2)"])}`)}</div>`;
+    html += `<div class="kpis">${k("Chi phí Facebook · " + fmtDay(day).slice(0, 5), vnd(tot["Chi phí"]))}${k("Chi phí / 1 lead ngon", vnd(tot["Chi phí/lead ngon"]) + `<small>Tổng chi phí lead ngon: ${vnd(costSplit(tot).ngon)}</small>`, "good")}${k("Chi phí / 1 lead dở", vnd(tot["Chi phí/lead dở"]) + `<small>Tổng chi phí lead dở: ${vnd(costSplit(tot).do)}</small>` + (String(tot["Cần chăm thêm (lần 2)"] ?? "").trim() !== "" ? `<small>Cần chăm thêm: ${num(tot["Cần chăm thêm (lần 2)"])} lead · ${vnd(tot["Chi phí/lead cần chăm"])}/lead</small><small>Cùi bắp: ${num(tot["Cùi bắp (lần 2)"])} lead · ${vnd(tot["Chi phí/lead cùi bắp"])}/lead</small>` : ""), "bad")}${k("Chi phí / 1 lead", vnd(tot["Chi phí/lead"]))}${k("Ngon / tổng lead", `${num(tot["Ngon (lần 2)"])} / ${num(tot["Lead (lần 2)"])}`)}</div>`;
     const pr = rows.filter((r) => r !== tot).sort((a, b) => num(b["Chi phí"]) - num(a["Chi phí"]) || num(b["Lead (lần 2)"]) - num(a["Lead (lần 2)"]));
     html += `<div class="tablewrap"><table>${COST_HEAD}<tbody>${pr.map((r) => costRow(r)).join("")}${costRow(tot, true)}</tbody></table></div>`;
   }
   const hist = (state.cost || []).filter((r) => r["Page"] === "TỔNG FB").sort((a, b) => b._k.localeCompare(a._k)).slice(0, 14);
-  if (hist.length) html += `<details><summary>Tổng Facebook theo ngày (${hist.length} ngày gần nhất có số)</summary><div class="tablewrap"><table><thead><tr><th>Ngày</th><th>Chi phí</th><th>Lead</th><th>Ngon</th><th>Dở</th><th>Chi phí / lead ngon</th><th>Chi phí / lead dở</th><th>Chi phí / lead</th><th>Tổng chi phí lead ngon</th><th>Tổng chi phí lead dở</th></tr></thead><tbody>${hist.map((r) => `<tr${r._k === day ? ' style="font-weight:600"' : ""}><td>${fmtDay(r._k)}</td><td class="num">${vnd(r["Chi phí"])}</td><td class="num">${num(r["Lead (lần 2)"])}</td><td class="num up">${num(r["Ngon (lần 2)"])}</td><td class="num down">${num(r["Dở (lần 2)"])}</td><td class="num">${vnd(r["Chi phí/lead ngon"])}</td><td class="num">${vnd(r["Chi phí/lead dở"])}</td><td class="num">${vnd(r["Chi phí/lead"])}</td><td class="num up">${vnd(costSplit(r).ngon)}</td><td class="num down">${vnd(costSplit(r).do)}</td></tr>`).join("")}</tbody></table></div></details>`;
+  if (hist.length) html += `<details><summary>Tổng Facebook theo ngày (${hist.length} ngày gần nhất có số)</summary><div class="tablewrap"><table><thead><tr><th>Ngày</th><th>Chi phí</th><th>Lead</th><th>Ngon</th><th>Dở</th><th>Cần chăm</th><th>Cùi bắp</th><th>Chi phí / lead ngon</th><th>Chi phí / lead dở</th><th>Chi phí / lead</th><th>Tổng chi phí lead ngon</th><th>Tổng chi phí lead dở</th></tr></thead><tbody>${hist.map((r) => `<tr${r._k === day ? ' style="font-weight:600"' : ""}><td>${fmtDay(r._k)}</td><td class="num">${vnd(r["Chi phí"])}</td><td class="num">${num(r["Lead (lần 2)"])}</td><td class="num up">${num(r["Ngon (lần 2)"])}</td><td class="num down">${num(r["Dở (lần 2)"])}</td><td class="num mid">${cnt3(r["Cần chăm thêm (lần 2)"])}</td><td class="num down">${cnt3(r["Cùi bắp (lần 2)"])}</td><td class="num">${vnd(r["Chi phí/lead ngon"])}</td><td class="num">${vnd(r["Chi phí/lead dở"])}</td><td class="num">${vnd(r["Chi phí/lead"])}</td><td class="num up">${vnd(costSplit(r).ngon)}</td><td class="num down">${vnd(costSplit(r).do)}</td></tr>`).join("")}</tbody></table></div></details>`;
   $("cost").innerHTML = html;
 }
 
@@ -408,8 +413,10 @@ function renderCmp() {
   const c1 = all.filter(isL1), c2 = l2.filter((l) => l["Thay đổi"] !== "Không thấy ở lần 2");
   const cnt = (arr, key, v) => arr.filter((l) => l[key] === v).length;
   const col = (title, arr, key) => {
-    const n = cnt(arr, key, "Ngon"), b = cnt(arr, key, "Dở"), o = arr.length - n - b;
-    return `<div class="col"><h3>${title}</h3><div class="row"><span>Tổng lead</span><b>${arr.length}</b></div><div class="row"><span>Ngon</span><b class="up">${n}</b></div><div class="row"><span>Dở</span><b class="down">${b}</b></div><div class="row"><span>Chưa rõ / lỗi</span><b>${o}</b></div><div class="row"><span>Tỉ lệ ngon</span><b>${arr.length ? Math.round((n / arr.length) * 1000) / 10 : 0}%</b></div></div>`;
+    const n = cnt(arr, key, "Ngon"), b = cnt(arr, key, "Dở"), ch = cnt(arr, key, "Cần chăm thêm"), cb = cnt(arr, key, "Cùi bắp"), o = arr.length - n - b - ch - cb;
+    const vip = key === "Kết luận lần 2" ? arr.filter((l) => String(l["VIP lần 2"] || "").trim()).length : 0;
+    const r = (lab, v, cls) => `<div class="row"><span>${lab}</span><b${cls ? ` class="${cls}"` : ""}>${v}</b></div>`;
+    return `<div class="col"><h3>${title}</h3>${r("Tổng lead", arr.length)}${r("Ngon", n, "up")}${b || !(ch + cb) ? r("Dở", b, "down") : ""}${ch + cb ? r("Cần chăm thêm", ch, "mid") + r("Cùi bắp", cb, "down") : ""}${r("Chưa rõ / lỗi", o)}${vip ? r("Trong đó VIP", vip, "up") : ""}${r("Tỉ lệ ngon", (arr.length ? Math.round((n / arr.length) * 1000) / 10 : 0) + "%")}</div>`;
   };
   const at = l2.map((l) => l["Chấm lần 2 lúc"]).filter(Boolean).sort().pop() || "–";
   const mv = MOVES.map((m) => [m, cnt(all, "Thay đổi", m)]).filter(([, n]) => n);
@@ -459,7 +466,7 @@ function renderTable() {
         ${l["Chi tiết bộ lọc"] ? `<details><summary>Từng bộ lọc</summary><pre>${esc(l["Chi tiết bộ lọc"])}</pre></details>` : ""}</td>
       <td>${esc(l["Nhu cầu"])}</td>
       <td class="num">${esc(l["Tin khách/page"])}</td>
-      <td class="why">${hasL2(l) ? `${l["Kết luận lần 2"] ? `<span class="pill ${l["Kết luận lần 2"] === "Ngon" || l["Kết luận lần 2"] === "Dở" ? l["Kết luận lần 2"] : "other"}">${esc(l["Kết luận lần 2"])}</span> ` : ""}<b class="${l["Thay đổi"] === "Lên mức" ? "up" : l["Thay đổi"] === "Xuống mức" ? "down" : ""}">${esc(l["Thay đổi"])}</b>${l["Tin khách/page lần 2"] ? ` <span class="muted">(tin K/P ${esc(l["Tin khách/page lần 2"])})</span>` : ""}${l["Lý do lần 2"] ? `<details><summary>Lý do lần 2</summary><b>${esc(l["Nhóm lý do lần 2"])}</b><br>${esc(l["Lý do lần 2"])}</details>` : ""}` : `<span class="muted">—</span>`}</td>
+      <td class="why">${hasL2(l) ? `${l["Kết luận lần 2"] ? `<span class="pill ${pillCls(l["Kết luận lần 2"])}">${esc(l["Kết luận lần 2"])}</span> ${String(l["VIP lần 2"] || "").trim() ? `<span class="pill vip">VIP</span> ` : ""}${diemTxt(l["Điểm lần 2"]) ? `<span class="muted">(${esc(diemTxt(l["Điểm lần 2"]))})</span> ` : ""}` : ""}<b class="${l["Thay đổi"] === "Lên mức" ? "up" : l["Thay đổi"] === "Xuống mức" ? "down" : ""}">${esc(l["Thay đổi"])}</b>${l["Tin khách/page lần 2"] ? ` <span class="muted">(tin K/P ${esc(l["Tin khách/page lần 2"])})</span>` : ""}${l["Lý do lần 2"] ? `<details><summary>Lý do lần 2</summary><b>${esc(l["Nhóm lý do lần 2"])}</b><div style="white-space:pre-line;font-size:.8rem">${esc(l["Lý do lần 2"])}</div></details>` : ""}` : `<span class="muted">—</span>`}</td>
       <td>${l["Link Pancake"] ? `<a href="${esc(l["Link Pancake"])}" target="_blank" rel="noopener">Mở</a>` : ""}</td>
     </tr>`;
   }).join("") : `<tr><td colspan="9" class="muted">Không có lead nào trong nhóm này.</td></tr>`;
