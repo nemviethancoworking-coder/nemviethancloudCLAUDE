@@ -20201,6 +20201,7 @@ var require_pancake = __commonJS({
     var WINDOW2 = 30 * DAY;
     var HISTORY = 150 * DAY;
     var OVERLAP = 3600;
+    var DEEP = 45 * DAY;
     var EVERY = 10 * 6e4;
     var PARALLEL = 3;
     var MAX_PAGES = 1e3;
@@ -20215,6 +20216,14 @@ CREATE TABLE IF NOT EXISTS pancake_sync (page_id text PRIMARY KEY, until_ts bigi
       if (s.startsWith("84") && s.length >= 11) s = "0" + s.slice(2).replace(/^0/, "");
       else if (s.length === 9 && s[0] !== "0") s = "0" + s;
       return /^0\d{8,10}$/.test(s) ? s : "";
+    }
+    function phonesOf(c) {
+      const arr = (x) => Array.isArray(x) ? x : [];
+      const notes = arr(c.notes).map((n) => String(n && typeof n === "object" ? n.message || "" : n || "")).join("\n");
+      return [.../* @__PURE__ */ new Set([
+        ...arr(c.phone_numbers).map((x) => normPhone(x && typeof x === "object" ? x.phone_number : x)),
+        ...(notes.match(/(?<!\d)(?:\+?84|0)(?:[ .-]?\d){9}(?!\d)/g) || []).map(normPhone)
+      ])].filter(Boolean);
     }
     var normName = (s) => String(s || "").normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
     var parseTokens = (s) => String(s || "").split(",").map((x) => TOKEN_RE.exec(x.trim())).filter(Boolean).map((m) => ({ id: m[1], token: m[2] }));
@@ -20235,11 +20244,12 @@ CREATE TABLE IF NOT EXISTS pancake_sync (page_id text PRIMARY KEY, until_ts bigi
       api = api || "https://pages.fm/api";
       const pages = parseTokens(tokens), on = pages.length > 0 && String(secret || "").length >= 32;
       const state = { lastRun: null, errors: {} };
+      const deepAt = /* @__PURE__ */ new Map();
       let running = false;
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       const sign2 = (body) => crypto2.createHmac("sha256", secret).update("pk|" + body).digest("base64url");
       async function fetchPage(pg, since, until, n) {
-        const q = new URLSearchParams({ page_access_token: pg.token, since, until, page_number: n, page_size: PAGE_SIZE, order_by: "updated_at", fields: "psid,name,phone_numbers,updated_at" });
+        const q = new URLSearchParams({ page_access_token: pg.token, since, until, page_number: n, page_size: PAGE_SIZE, order_by: "updated_at", fields: "psid,name,phone_numbers,updated_at,notes{message}" });
         for (let i = 0; ; i++) {
           await wait(gap * (i ? 8 * i : 1));
           try {
@@ -20251,17 +20261,19 @@ CREATE TABLE IF NOT EXISTS pancake_sync (page_id text PRIMARY KEY, until_ts bigi
       }
       async function save(pg, list) {
         const rows = /* @__PURE__ */ new Map();
-        for (const c of list) for (const x of Array.isArray(c.phone_numbers) ? c.phone_numbers : []) {
-          const phone = normPhone(x && typeof x === "object" ? x.phone_number : x), psid = String(c.psid || "");
-          if (phone && /^[\w-]{1,80}$/.test(psid)) rows.set(phone + "|" + psid, [phone, psid, String(c.name || "").replace(/\0/g, ""), String(c.updated_at || "")]);
+        for (const c of list) for (const phone of phonesOf(c)) {
+          const psid = String(c.psid || "");
+          if (/^[\w-]{1,80}$/.test(psid)) rows.set(phone + "|" + psid, [phone, psid, String(c.name || "").replace(/\0/g, ""), String(c.updated_at || "")]);
         }
         const v = [...rows.values()];
         if (v.length) await pool2.query(`INSERT INTO pancake_contacts(phone,page_id,psid,name,updated_at) SELECT p,$1,s,n,u FROM unnest($2::text[],$3::text[],$4::text[],$5::text[]) AS t(p,s,n,u)
       ON CONFLICT (phone,page_id,psid) DO UPDATE SET name=excluded.name, updated_at=excluded.updated_at`, [pg.id, ...[0, 1, 2, 3].map((i) => v.map((r) => r[i]))]);
       }
       async function syncPage(pg, now) {
-        const r = (await pool2.query("SELECT until_ts FROM pancake_sync WHERE page_id=$1", [pg.id])).rows[0];
-        let since = r ? Number(r.until_ts) - OVERLAP : now - HISTORY;
+        const key = pg.id + "#2";
+        const r = (await pool2.query("SELECT until_ts FROM pancake_sync WHERE page_id=$1", [key])).rows[0];
+        const deep = now - (deepAt.get(pg.id) || 0) >= DAY;
+        let since = r ? Math.min(Number(r.until_ts) - OVERLAP, deep ? now - DEEP : now) : now - HISTORY;
         while (since < now) {
           const until = Math.min(since + WINDOW2, now);
           for (let n = 1; ; n++) {
@@ -20270,9 +20282,10 @@ CREATE TABLE IF NOT EXISTS pancake_sync (page_id text PRIMARY KEY, until_ts bigi
             if (list.length < PAGE_SIZE) break;
             if (n >= MAX_PAGES) throw new Error("Qu\xE1 nhi\u1EC1u kh\xE1ch trong m\u1ED9t kho\u1EA3ng th\u1EDDi gian");
           }
-          await pool2.query("INSERT INTO pancake_sync(page_id,until_ts) VALUES($1,$2) ON CONFLICT (page_id) DO UPDATE SET until_ts=excluded.until_ts", [pg.id, until]);
+          await pool2.query("INSERT INTO pancake_sync(page_id,until_ts) VALUES($1,$2) ON CONFLICT (page_id) DO UPDATE SET until_ts=GREATEST(pancake_sync.until_ts, excluded.until_ts)", [key, until]);
           since = until;
         }
+        deepAt.set(pg.id, now);
       }
       async function run(now = Math.floor(Date.now() / 1e3)) {
         if (!on || running) return;
@@ -20347,7 +20360,7 @@ CREATE TABLE IF NOT EXISTS pancake_sync (page_id text PRIMARY KEY, until_ts bigi
       }
       return { ok, missing, line: ok.map((p) => p.id + ":" + p.token).join(",") };
     }
-    module2.exports = { makePancake, collectTokens, normPhone, parseTokens, SCHEMA: SCHEMA2 };
+    module2.exports = { makePancake, collectTokens, normPhone, phonesOf, parseTokens, SCHEMA: SCHEMA2 };
   }
 });
 
@@ -22866,7 +22879,7 @@ var PORT = Number(process.env.PORT || 3100);
 var TOKEN_SECRET = process.env.TOKEN_SECRET || "";
 var TOKEN_DAYS = 30;
 var ALLOWED_ORIGINS = String(process.env.ALLOWED_ORIGINS || "*").split(",").map((s) => s.trim()).filter(Boolean);
-var VERSION = 29;
+var VERSION = 30;
 var ROLES = ["director", "head", "manager", "employee"];
 var PARENT_ROLE = { head: "director", manager: "head", employee: "manager" };
 var ROLE_NAME = { director: "Gi\xE1m \u0111\u1ED1c", head: "Tr\u01B0\u1EDFng ph\xF2ng", manager: "Qu\u1EA3n l\xFD", employee: "Nh\xE2n vi\xEAn" };

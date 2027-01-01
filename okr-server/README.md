@@ -118,5 +118,5 @@ Mục **Check gọi khách** (`docs/okr/call.js`) nhúng web app Apps Script "Ch
 ### Nút Pancake cạnh tên khách (v29)
 - Nút gửi form POST `/pancake` (vé `pk` do web app Apps Script ký, số điện thoại, tên). Máy chủ tìm trong bảng `pancake_contacts` rồi chuyển sang `https://pancake.vn/<trang>?c_id=<trang>_<khách>`. Chưa ghép được thì hiện trang nhỏ giúp chép số và mở Pancake. Người bấm vẫn phải đăng nhập Pancake và có quyền vào trang đó.
 - **Nối Pancake** (một lần, hoặc khi thêm trang mới): `curl -fsSL <link install.sh> | PANCAKE=1 bash`, dán API Access Token của tài khoản quản trị. Mã tài khoản không được lưu; `.env` chỉ giữ `PANCAKE_TOKENS` là mã của từng trang (không hết hạn trừ khi tạo lại trong Pancake).
-- **Đồng bộ** (`src/pancake.js`): 10 phút một lần qua API chính thức `page_customers`, lần đầu lấy 150 ngày gần nhất. Chỉ lưu số điện thoại, tên, mã khách và ngày cập nhật.
+- **Đồng bộ** (`src/pancake.js`): 10 phút một lần qua API chính thức `page_customers`, lần đầu lấy 150 ngày gần nhất. Số điện thoại lấy từ số Pancake nhận ra trong tin nhắn và số nhân viên viết trong Ghi chú của hội thoại (v30); mỗi ngày quét lại 45 ngày. Chỉ lưu số điện thoại, tên, mã khách và ngày cập nhật.
 - **Tình trạng**: GET `?pancake=1&token=` (Giám đốc, Trưởng phòng): số trang đã nối, số điện thoại đã ghép, lỗi từng trang.

@@ -7,7 +7,7 @@ const http = require('http');
 const path = require('path');
 const { spawn, execFileSync } = require('child_process');
 const { Client, Pool } = require('pg');
-const { makePancake, collectTokens, normPhone, parseTokens, SCHEMA } = require('../src/pancake');
+const { makePancake, collectTokens, normPhone, phonesOf, parseTokens, SCHEMA } = require('../src/pancake');
 
 const SECRET = 's'.repeat(64), TA = 'a'.repeat(30), TB = 'b'.repeat(30), NOW = Math.floor(Date.now() / 1000);
 const PG = { PGHOST: process.env.PGHOST || '127.0.0.1', PGPORT: process.env.PGPORT || '5432', PGUSER: process.env.PGUSER || 'okr', PGPASSWORD: process.env.PGPASSWORD || '' }, DB = 'okr_pk_' + Date.now().toString(36);
@@ -17,7 +17,7 @@ const iso = ago => new Date((NOW - ago) * 1000).toISOString().slice(0, 19);
 const cust = (psid, name, phones, ago) => ({ psid, name, phone_numbers: phones, updated_at: iso(ago), t: NOW - ago });
 const DATA = {
   111: { token: TA, list: [cust('9001', 'Ngọc Thương', ['0981483487'], 86400 * 40), cust('9002', 'Người Khác', ['+84981483487'], 50), ...Array.from({ length: 150 }, (_, i) => cust('7' + i, 'K' + i, ['09000' + String(10000 + i)], 1000 + i))] },
-  222: { token: TB, list: [cust('8001', 'Bảo', [{ phone_number: '0911222333' }], 100), cust('8002', 'Không số', [], 100)] },
+  222: { token: TB, list: [cust('8001', 'Bảo', [{ phone_number: '0911222333' }], 100), cust('8002', 'Không số', [], 100), { ...cust('8003', 'Thuong Bui', [], 86400 * 20), notes: [{ message: 'đã gửi KH' }, { message: 'sđt 0905 661 935 nhé' }] }] },
 };
 let api, base, calls = [], flaky = 0, admin, pool, created = [];
 before(async () => {
@@ -46,11 +46,12 @@ const ticket = (left = 600) => sign(Buffer.from(JSON.stringify({ het: NOW + left
 test('chuẩn hoá số điện thoại và đọc cấu hình', () => {
   for (const v of ['0981483487', '+84 981 483 487', '84981483487', '981483487', '0084981483487', '+84(0)981483487']) assert.equal(normPhone(v), '0981483487', v);
   for (const v of ['', null, 'abc', '123', '<script>']) assert.equal(normPhone(v), '');
+  assert.deepEqual(phonesOf({ phone_numbers: ['0911222333'], notes: [{ message: '0905661935' }, { message: 'zalo +84 905.661.935, giá 6.790.000, mã 153399438117092' }, null] }), ['0911222333', '0905661935']); assert.deepEqual(phonesOf({ phone_numbers: null }), []);
   assert.deepEqual(parseTokens('111:' + TA + ',hỏng,222:ngắn'), [{ id: '111', token: TA }]);
 });
 test('lấy khách của mọi trang, qua nhiều trang kết quả; lần sau chỉ lấy phần mới', async () => {
   const p = make(); flaky = 1; await p.run();
-  const s = await p.status(); assert.deepEqual(s.errors, {}); assert.equal(s.phones, 152); assert.equal(s.pagesWithPhones, 2);
+  const s = await p.status(); assert.deepEqual(s.errors, {}); assert.equal(s.phones, 153); assert.equal((await p.find('0905661935', 'Thuong Bui')).psid, '8003'); assert.equal(s.pagesWithPhones, 2);
   const first = calls.length; await p.run(); assert.equal(calls.length - first, 3);   // giờ gần nhất: trang 111 có 151 khách (2 lượt), trang 222 một lượt
 });
 test('số trùng: ưu tiên đúng tên, không có thì lấy hội thoại mới nhất', async () => {

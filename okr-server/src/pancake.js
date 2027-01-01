@@ -9,7 +9,7 @@
 'use strict';
 const crypto = require('crypto');
 
-const PAGE_SIZE = 100, DAY = 86400, WINDOW = 30 * DAY, HISTORY = 150 * DAY, OVERLAP = 3600, EVERY = 10 * 60e3, PARALLEL = 3, MAX_PAGES = 1000;
+const PAGE_SIZE = 100, DAY = 86400, WINDOW = 30 * DAY, HISTORY = 150 * DAY, OVERLAP = 3600, DEEP = 45 * DAY, EVERY = 10 * 60e3, PARALLEL = 3, MAX_PAGES = 1000;
 const TOKEN_RE = /^([\w-]{3,60}):([\w.-]{20,2000})$/;
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS pancake_contacts (phone text NOT NULL, page_id text NOT NULL, psid text NOT NULL, name text NOT NULL DEFAULT '', updated_at text NOT NULL DEFAULT '', PRIMARY KEY (phone, page_id, psid));
@@ -22,6 +22,13 @@ function normPhone(v) {
   if (s.startsWith('84') && s.length >= 11) s = '0' + s.slice(2).replace(/^0/, '');
   else if (s.length === 9 && s[0] !== '0') s = '0' + s;
   return /^0\d{8,10}$/.test(s) ? s : '';
+}
+/** Số của một khách: số Pancake nhận ra trong tin nhắn, và số nhân viên ghi trong Ghi chú (phần lớn khách "UID Real" chỉ có số ở đây). */
+function phonesOf(c) {
+  const arr = x => Array.isArray(x) ? x : [];
+  const notes = arr(c.notes).map(n => String(n && typeof n === 'object' ? n.message || '' : n || '')).join('\n');
+  return [...new Set([...arr(c.phone_numbers).map(x => normPhone(x && typeof x === 'object' ? x.phone_number : x)),
+    ...(notes.match(/(?<!\d)(?:\+?84|0)(?:[ .-]?\d){9}(?!\d)/g) || []).map(normPhone)])].filter(Boolean);
 }
 const normName = s => String(s || '').normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
 const parseTokens = s => String(s || '').split(',').map(x => TOKEN_RE.exec(x.trim())).filter(Boolean).map(m => ({ id: m[1], token: m[2] }));
@@ -38,12 +45,13 @@ function makePancake({ tokens, secret, pool, api, gap = 260, log = console.log }
   api = api || 'https://pages.fm/api';
   const pages = parseTokens(tokens), on = pages.length > 0 && String(secret || '').length >= 32;
   const state = { lastRun: null, errors: {} };
+  const deepAt = new Map();
   let running = false;
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const sign = body => crypto.createHmac('sha256', secret).update('pk|' + body).digest('base64url');
 
   async function fetchPage(pg, since, until, n) {
-    const q = new URLSearchParams({ page_access_token: pg.token, since, until, page_number: n, page_size: PAGE_SIZE, order_by: 'updated_at', fields: 'psid,name,phone_numbers,updated_at' });
+    const q = new URLSearchParams({ page_access_token: pg.token, since, until, page_number: n, page_size: PAGE_SIZE, order_by: 'updated_at', fields: 'psid,name,phone_numbers,updated_at,notes{message}' });
     for (let i = 0; ; i++) {
       await wait(gap * (i ? 8 * i : 1));                                                       // Pancake giới hạn 5 lượt/giây cho mỗi trang
       try { return (await getJson(api + '/public_api/v1/pages/' + encodeURIComponent(pg.id) + '/page_customers?' + q)).customers || []; }
@@ -52,17 +60,19 @@ function makePancake({ tokens, secret, pool, api, gap = 260, log = console.log }
   }
   async function save(pg, list) {
     const rows = new Map();
-    for (const c of list) for (const x of Array.isArray(c.phone_numbers) ? c.phone_numbers : []) {
-      const phone = normPhone(x && typeof x === 'object' ? x.phone_number : x), psid = String(c.psid || '');
-      if (phone && /^[\w-]{1,80}$/.test(psid)) rows.set(phone + '|' + psid, [phone, psid, String(c.name || '').replace(/\0/g, ''), String(c.updated_at || '')]);
+    for (const c of list) for (const phone of phonesOf(c)) {
+      const psid = String(c.psid || '');
+      if (/^[\w-]{1,80}$/.test(psid)) rows.set(phone + '|' + psid, [phone, psid, String(c.name || '').replace(/\0/g, ''), String(c.updated_at || '')]);
     }
     const v = [...rows.values()];
     if (v.length) await pool.query(`INSERT INTO pancake_contacts(phone,page_id,psid,name,updated_at) SELECT p,$1,s,n,u FROM unnest($2::text[],$3::text[],$4::text[],$5::text[]) AS t(p,s,n,u)
       ON CONFLICT (phone,page_id,psid) DO UPDATE SET name=excluded.name, updated_at=excluded.updated_at`, [pg.id, ...[0, 1, 2, 3].map(i => v.map(r => r[i]))]);
   }
   async function syncPage(pg, now) {
-    const r = (await pool.query('SELECT until_ts FROM pancake_sync WHERE page_id=$1', [pg.id])).rows[0];
-    let since = r ? Number(r.until_ts) - OVERLAP : now - HISTORY;
+    const key = pg.id + '#2';                                                                  // #2: lấy lại từ đầu vì bản đầu chưa đọc số trong Ghi chú
+    const r = (await pool.query('SELECT until_ts FROM pancake_sync WHERE page_id=$1', [key])).rows[0];
+    const deep = now - (deepAt.get(pg.id) || 0) >= DAY;                                        // mỗi ngày quét lại 45 ngày, phòng khi thêm ghi chú không làm đổi ngày cập nhật
+    let since = r ? Math.min(Number(r.until_ts) - OVERLAP, deep ? now - DEEP : now) : now - HISTORY;
     while (since < now) {                                                                      // từng khoảng 30 ngày; xong khoảng nào ghi lại khoảng đó, lỗi giữa chừng thì lần sau làm tiếp
       const until = Math.min(since + WINDOW, now);
       for (let n = 1; ; n++) {
@@ -71,9 +81,10 @@ function makePancake({ tokens, secret, pool, api, gap = 260, log = console.log }
         if (list.length < PAGE_SIZE) break;
         if (n >= MAX_PAGES) throw new Error('Quá nhiều khách trong một khoảng thời gian');
       }
-      await pool.query('INSERT INTO pancake_sync(page_id,until_ts) VALUES($1,$2) ON CONFLICT (page_id) DO UPDATE SET until_ts=excluded.until_ts', [pg.id, until]);
+      await pool.query('INSERT INTO pancake_sync(page_id,until_ts) VALUES($1,$2) ON CONFLICT (page_id) DO UPDATE SET until_ts=GREATEST(pancake_sync.until_ts, excluded.until_ts)', [key, until]);
       since = until;
     }
+    deepAt.set(pg.id, now);
   }
   async function run(now = Math.floor(Date.now() / 1000)) {
     if (!on || running) return;
@@ -138,4 +149,4 @@ async function collectTokens(userToken, { api = 'https://pages.fm/api', create =
   }
   return { ok, missing, line: ok.map(p => p.id + ':' + p.token).join(',') };
 }
-module.exports = { makePancake, collectTokens, normPhone, parseTokens, SCHEMA };
+module.exports = { makePancake, collectTokens, normPhone, phonesOf, parseTokens, SCHEMA };
