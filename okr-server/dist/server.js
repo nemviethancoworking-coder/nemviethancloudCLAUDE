@@ -20381,7 +20381,7 @@ var require_poscake = __commonJS({
     var DELETED = 7;
     var SCHEMA2 = `
 CREATE TABLE IF NOT EXISTS pos_orders (shop_id text NOT NULL, order_id text NOT NULL, phones text[] NOT NULL, status int NOT NULL, PRIMARY KEY (shop_id, order_id));
-CREATE INDEX IF NOT EXISTS pos_orders_phones ON pos_orders USING gin (phones);
+DROP INDEX IF EXISTS pos_orders_phones;
 CREATE TABLE IF NOT EXISTS pos_sync (shop_id text PRIMARY KEY, from_ts bigint NOT NULL, until_ts bigint NOT NULL);
 `;
     module2.exports = function makePoscake2({ key, shop, pool: pool2, api, start = START, gap = 150, log = console.log }) {
@@ -20475,7 +20475,7 @@ CREATE TABLE IF NOT EXISTS pos_sync (shop_id text PRIMARY KEY, from_ts bigint NO
         const c = on ? await cursor() : null, out = { ok: true, on, du: !!c && c.f <= start, moi: [], xn: [] };
         if (!on || !by.size) return out;
         const rows = (await pool2.query(`SELECT p, bool_or(status <> ALL($3::int[])) AS xn FROM pos_orders, unnest(phones) AS p
-      WHERE shop_id=$1 AND phones && $2::text[] AND p = ANY($2::text[]) AND status <> $4 GROUP BY p`, [shop, [...by.keys()], NEW, DELETED])).rows;
+      WHERE shop_id=$1 AND status <> $4 AND p = ANY($2::text[]) GROUP BY p`, [shop, [...by.keys()], NEW, DELETED])).rows;
         for (const r of rows) out[r.xn ? "xn" : "moi"].push(...by.get(r.p));
         return out;
       }
@@ -23016,7 +23016,7 @@ var PORT = Number(process.env.PORT || 3100);
 var TOKEN_SECRET = process.env.TOKEN_SECRET || "";
 var TOKEN_DAYS = 30;
 var ALLOWED_ORIGINS = String(process.env.ALLOWED_ORIGINS || "*").split(",").map((s) => s.trim()).filter(Boolean);
-var VERSION = 31;
+var VERSION = 32;
 var ROLES = ["director", "head", "manager", "employee"];
 var PARENT_ROLE = { head: "director", manager: "head", employee: "manager" };
 var ROLE_NAME = { director: "Gi\xE1m \u0111\u1ED1c", head: "Tr\u01B0\u1EDFng ph\xF2ng", manager: "Qu\u1EA3n l\xFD", employee: "Nh\xE2n vi\xEAn" };

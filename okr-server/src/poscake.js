@@ -13,7 +13,7 @@ const DAY = 86400, WINDOW = 30 * DAY, START = Date.UTC(2018, 0, 1) / 1000, OVERL
 const NEW = [0, 17], DELETED = 7;                                     // 0 Mới, 17 Chờ xác nhận; mọi trạng thái còn lại là đã qua bước Mới
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS pos_orders (shop_id text NOT NULL, order_id text NOT NULL, phones text[] NOT NULL, status int NOT NULL, PRIMARY KEY (shop_id, order_id));
-CREATE INDEX IF NOT EXISTS pos_orders_phones ON pos_orders USING gin (phones);
+DROP INDEX IF EXISTS pos_orders_phones;
 CREATE TABLE IF NOT EXISTS pos_sync (shop_id text PRIMARY KEY, from_ts bigint NOT NULL, until_ts bigint NOT NULL);
 `;
 
@@ -90,8 +90,9 @@ module.exports = function makePoscake({ key, shop, pool, api, start = START, gap
     for (const s of ds) { const p = normPhone(s); if (p) by.set(p, [...(by.get(p) || []), s]); }
     const c = on ? await cursor() : null, out = { ok: true, on, du: !!c && c.f <= start, moi: [], xn: [] };
     if (!on || !by.size) return out;
+    // Đọc lướt cả bảng rồi so số bằng bảng băm (khoảng 0,1 giây với 200.000 đơn). Dùng && với chỉ mục GIN thì mất vài giây khi hỏi hàng nghìn số.
     const rows = (await pool.query(`SELECT p, bool_or(status <> ALL($3::int[])) AS xn FROM pos_orders, unnest(phones) AS p
-      WHERE shop_id=$1 AND phones && $2::text[] AND p = ANY($2::text[]) AND status <> $4 GROUP BY p`, [shop, [...by.keys()], NEW, DELETED])).rows;
+      WHERE shop_id=$1 AND status <> $4 AND p = ANY($2::text[]) GROUP BY p`, [shop, [...by.keys()], NEW, DELETED])).rows;
     for (const r of rows) out[r.xn ? 'xn' : 'moi'].push(...by.get(r.p));
     return out;
   }
