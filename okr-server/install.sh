@@ -116,6 +116,29 @@ for i in $(seq 1 60); do curl -fsS "http://127.0.0.1:$API_PORT/health" >/dev/nul
 curl -fsS "http://127.0.0.1:$API_PORT/health" >/dev/null 2>&1 || { dc logs --tail 40 api; die "API chưa chạy được (xem log ở trên)."; }
 ok "API đang chạy: $(curl -fsS "http://127.0.0.1:$API_PORT/health")"
 
+# Nút Pancake (v29): chạy với PANCAKE=1 để nối hoặc nối lại. Mã tài khoản chỉ dùng một lần để lấy mã của từng trang, không lưu lại.
+if [ "${PANCAKE:-}" = 1 ]; then
+  say "Nối với Pancake"
+  echo "  Lấy mã: mở https://pancake.vn → bấm tên tài khoản → Cài đặt cá nhân → chép API Access Token."
+  PKT=$(asks "  Dán mã rồi Enter (màn hình không hiện chữ): "); PKT=$(printf '%s' "$PKT" | tr -d '[:space:]')
+  pk() { printf '%s' "$PKT" | dc exec -T api node /app/server.js pancake-tokens "$@"; }
+  if [ -z "$PKT" ]; then warn "Chưa nhập mã, bỏ qua bước nối Pancake."
+  elif OUT=$(pk); then
+    N=$(printf '%s\n' "$OUT" | sed -n 1p)
+    if [ "${N:-0}" != 0 ]; then
+      C=$(ask "  Có $N trang chưa có mã. Tạo mã mới cho các trang đó? (không ảnh hưởng trang đã có mã) [y/N] " "n")
+      if [[ "$C" =~ ^[Yy] ]]; then OUT2=$(pk --create) && OUT=$OUT2 || warn "Không tạo được mã mới, dùng các trang đã có mã."; fi
+    fi
+    LINE=$(printf '%s\n' "$OUT" | sed -n 2p)
+    if [ -n "$LINE" ]; then
+      setenv PANCAKE_TOKENS "$LINE"; dc up -d < /dev/null
+      for i in $(seq 1 60); do curl -fsS "http://127.0.0.1:$API_PORT/health" >/dev/null 2>&1 && break; sleep 2; done
+      ok "Đã nối $(printf '%s' "$LINE" | tr ',' '\n' | grep -c :) trang Pancake. Lần đầu cần ít phút để lấy danh sách khách."
+    else warn "Không lấy được mã của trang nào. Tài khoản này cần là quản trị viên của trang."; fi
+  else warn "Pancake không nhận mã này. Chạy lại lệnh để thử lại, app vẫn chạy bình thường."; fi
+  unset PKT OUT OUT2 LINE
+fi
+
 # ---------------------------------------------------------------- 4. Nginx /okr-api/
 say "4/6 Cấu hình Nginx: https://$DOMAIN/okr-api/"
 mkdir -p /etc/nginx/snippets

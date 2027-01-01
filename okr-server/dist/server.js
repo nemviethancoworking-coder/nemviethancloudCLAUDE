@@ -20191,6 +20191,166 @@ var require_record = __commonJS({
   }
 });
 
+// src/pancake.js
+var require_pancake = __commonJS({
+  "src/pancake.js"(exports2, module2) {
+    "use strict";
+    var crypto2 = require("crypto");
+    var PAGE_SIZE = 100;
+    var DAY = 86400;
+    var WINDOW2 = 30 * DAY;
+    var HISTORY = 150 * DAY;
+    var OVERLAP = 3600;
+    var EVERY = 10 * 6e4;
+    var PARALLEL = 3;
+    var MAX_PAGES = 1e3;
+    var TOKEN_RE = /^([\w-]{3,60}):([\w.-]{20,2000})$/;
+    var SCHEMA2 = `
+CREATE TABLE IF NOT EXISTS pancake_contacts (phone text NOT NULL, page_id text NOT NULL, psid text NOT NULL, name text NOT NULL DEFAULT '', updated_at text NOT NULL DEFAULT '', PRIMARY KEY (phone, page_id, psid));
+CREATE TABLE IF NOT EXISTS pancake_sync (page_id text PRIMARY KEY, until_ts bigint NOT NULL DEFAULT 0);
+`;
+    function normPhone(v) {
+      let s = String(v == null ? "" : v).replace(/\D/g, "");
+      if (s.startsWith("0084")) s = s.slice(2);
+      if (s.startsWith("84") && s.length >= 11) s = "0" + s.slice(2).replace(/^0/, "");
+      else if (s.length === 9 && s[0] !== "0") s = "0" + s;
+      return /^0\d{8,10}$/.test(s) ? s : "";
+    }
+    var normName = (s) => String(s || "").normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
+    var parseTokens = (s) => String(s || "").split(",").map((x) => TOKEN_RE.exec(x.trim())).filter(Boolean).map((m) => ({ id: m[1], token: m[2] }));
+    var linkOf = (c) => "https://pancake.vn/" + encodeURIComponent(c.page_id) + "?c_id=" + encodeURIComponent(c.page_id + "_" + c.psid);
+    async function getJson(u, opt) {
+      const r = await fetch(u, { ...opt, signal: AbortSignal.timeout(6e4) });
+      let j = null;
+      try {
+        j = await r.json();
+      } catch (e2) {
+      }
+      if (r.ok && j && j.success !== false) return j;
+      const e = new Error("Pancake b\xE1o l\u1ED7i " + (r.ok ? j && (j.error_code || j.message) || "kh\xF4ng r\xF5" : "HTTP " + r.status));
+      e.status = r.status;
+      throw e;
+    }
+    function makePancake({ tokens, secret, pool: pool2, api, gap = 260, log = console.log }) {
+      api = api || "https://pages.fm/api";
+      const pages = parseTokens(tokens), on = pages.length > 0 && String(secret || "").length >= 32;
+      const state = { lastRun: null, errors: {} };
+      let running = false;
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const sign2 = (body) => crypto2.createHmac("sha256", secret).update("pk|" + body).digest("base64url");
+      async function fetchPage(pg, since, until, n) {
+        const q = new URLSearchParams({ page_access_token: pg.token, since, until, page_number: n, page_size: PAGE_SIZE, order_by: "updated_at", fields: "psid,name,phone_numbers,updated_at" });
+        for (let i = 0; ; i++) {
+          await wait(gap * (i ? 8 * i : 1));
+          try {
+            return (await getJson(api + "/public_api/v1/pages/" + encodeURIComponent(pg.id) + "/page_customers?" + q)).customers || [];
+          } catch (e) {
+            if (i >= 3 || !(e.status === 429 || e.status >= 500 || !e.status)) throw e;
+          }
+        }
+      }
+      async function save(pg, list) {
+        const rows = /* @__PURE__ */ new Map();
+        for (const c of list) for (const x of Array.isArray(c.phone_numbers) ? c.phone_numbers : []) {
+          const phone = normPhone(x && typeof x === "object" ? x.phone_number : x), psid = String(c.psid || "");
+          if (phone && /^[\w-]{1,80}$/.test(psid)) rows.set(phone + "|" + psid, [phone, psid, String(c.name || "").replace(/\0/g, ""), String(c.updated_at || "")]);
+        }
+        const v = [...rows.values()];
+        if (v.length) await pool2.query(`INSERT INTO pancake_contacts(phone,page_id,psid,name,updated_at) SELECT p,$1,s,n,u FROM unnest($2::text[],$3::text[],$4::text[],$5::text[]) AS t(p,s,n,u)
+      ON CONFLICT (phone,page_id,psid) DO UPDATE SET name=excluded.name, updated_at=excluded.updated_at`, [pg.id, ...[0, 1, 2, 3].map((i) => v.map((r) => r[i]))]);
+      }
+      async function syncPage(pg, now) {
+        const r = (await pool2.query("SELECT until_ts FROM pancake_sync WHERE page_id=$1", [pg.id])).rows[0];
+        let since = r ? Number(r.until_ts) - OVERLAP : now - HISTORY;
+        while (since < now) {
+          const until = Math.min(since + WINDOW2, now);
+          for (let n = 1; ; n++) {
+            const list = await fetchPage(pg, since, until, n);
+            await save(pg, list);
+            if (list.length < PAGE_SIZE) break;
+            if (n >= MAX_PAGES) throw new Error("Qu\xE1 nhi\u1EC1u kh\xE1ch trong m\u1ED9t kho\u1EA3ng th\u1EDDi gian");
+          }
+          await pool2.query("INSERT INTO pancake_sync(page_id,until_ts) VALUES($1,$2) ON CONFLICT (page_id) DO UPDATE SET until_ts=excluded.until_ts", [pg.id, until]);
+          since = until;
+        }
+      }
+      async function run(now = Math.floor(Date.now() / 1e3)) {
+        if (!on || running) return;
+        running = true;
+        const todo = [...pages], errors = {};
+        try {
+          await Promise.all(Array.from({ length: PARALLEL }, async () => {
+            for (let pg; pg = todo.shift(); ) try {
+              await syncPage(pg, now);
+            } catch (e) {
+              errors[pg.id] = e.message;
+            }
+          }));
+        } finally {
+          running = false;
+          state.errors = errors;
+          state.lastRun = (/* @__PURE__ */ new Date()).toISOString();
+        }
+        const bad = Object.entries(errors);
+        if (bad.length) log("Pancake: l\u1ED7i \u1EDF " + bad.length + " trang: " + bad.map((x) => x.join(" ")).join("; "));
+      }
+      async function find(phone, name) {
+        const rows = (await pool2.query("SELECT page_id, psid, name FROM pancake_contacts WHERE phone=$1 ORDER BY updated_at DESC", [phone])).rows;
+        return rows.find((r) => normName(r.name) === normName(name)) || rows[0] || null;
+      }
+      function valid(ticket) {
+        const m = /^([\w-]{10,300})\.([\w-]{43})$/.exec(String(ticket || ""));
+        if (String(secret || "").length < 32 || !m || !crypto2.timingSafeEqual(Buffer.from(m[2]), Buffer.from(sign2(m[1])))) return false;
+        try {
+          return JSON.parse(Buffer.from(m[1], "base64url")).het * 1e3 > Date.now();
+        } catch (e) {
+          return false;
+        }
+      }
+      const page = (res, code, title, text, phone) => {
+        res.writeHead(code, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff" });
+        res.end('<!doctype html><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + title + "</title><style>body{font:16px/1.5 system-ui,sans-serif;background:#eef1f6;color:#16243a;margin:0;padding:12vh 16px}main{max-width:440px;margin:auto;background:#fff;border:1px solid #d9dfe9;border-radius:12px;padding:24px}h1{font-size:20px;margin:0 0 8px}p{margin:0 0 16px}button{font:inherit;font-weight:600;min-height:44px;padding:0 18px;border:0;border-radius:8px;background:#0b6b4b;color:#fff;cursor:pointer}</style><main><h1>" + title + "</h1><p>" + text + "</p>" + (phone ? `<button onclick="var d=function(){location.href='https://pancake.vn/multi_pages'};navigator.clipboard?navigator.clipboard.writeText('` + phone + `').then(d,d):d()">Ch\xE9p s\u1ED1 v\xE0 m\u1EDF Pancake</button>` : "") + "</main></html>");
+      };
+      async function open(res, form) {
+        if (!valid(form.get("pk"))) return page(res, 403, "Link \u0111\xE3 h\u1EBFt h\u1EA1n", "H\xE3y quay l\u1EA1i m\u1EE5c Check g\u1ECDi kh\xE1ch, b\u1EA5m T\u1EA3i l\u1EA1i r\u1ED3i b\u1EA5m Pancake l\u1EA7n n\u1EEFa.");
+        const phone = normPhone(form.get("s"));
+        if (!phone) return page(res, 404, "Kh\xF4ng m\u1EDF \u0111\u01B0\u1EE3c h\u1ED9i tho\u1EA1i", "Kh\xE1ch n\xE0y kh\xF4ng c\xF3 s\u1ED1 \u0111i\u1EC7n tho\u1EA1i h\u1EE3p l\u1EC7.");
+        const c = on ? await find(phone, form.get("t")) : null;
+        if (!c) return page(res, 404, "Ch\u01B0a t\xECm th\u1EA5y h\u1ED9i tho\u1EA1i", (on ? "Ch\u01B0a gh\xE9p \u0111\u01B0\u1EE3c s\u1ED1 " + phone + " v\u1EDBi h\u1ED9i tho\u1EA1i n\xE0o." : "M\xE1y ch\u1EE7 ch\u01B0a \u0111\u01B0\u1EE3c n\u1ED1i v\u1EDBi Pancake.") + " B\u1EA1n c\xF3 th\u1EC3 ch\xE9p s\u1ED1 r\u1ED3i d\xE1n v\xE0o \xF4 T\xECm ki\u1EBFm c\u1EE7a Pancake.", phone);
+        res.writeHead(303, { Location: linkOf(c), "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
+        res.end();
+      }
+      async function status() {
+        const r = (await pool2.query("SELECT count(DISTINCT phone)::int AS phones, count(DISTINCT page_id)::int AS pages FROM pancake_contacts")).rows[0];
+        return { on, running, pages: pages.length, ...state, phones: r.phones, pagesWithPhones: r.pages };
+      }
+      function start() {
+        if (on) {
+          setTimeout(run, 2e4).unref();
+          setInterval(run, EVERY).unref();
+        }
+      }
+      return { on, run, find, open, status, start, sign: sign2 };
+    }
+    async function collectTokens(userToken, { api = "https://pages.fm/api", create = false } = {}) {
+      const q = new URLSearchParams({ access_token: userToken, fields: "activated{id,name,settings{page_access_token}}" });
+      const j = await getJson(api + "/v1/pages?" + q), src = j.categorized || j.pages || {};
+      const list = Array.isArray(src) ? src : src.activated || [], ok = [], missing = [];
+      for (const p of list) {
+        let t = p.settings && p.settings.page_access_token;
+        if (!t && create) try {
+          const g = await getJson(api + "/v1/pages/" + encodeURIComponent(p.id) + "/generate_page_access_token?" + new URLSearchParams({ access_token: userToken }), { method: "POST" });
+          t = g.page_access_token || g.data && g.data.page_access_token;
+        } catch (e) {
+        }
+        (t && TOKEN_RE.test(p.id + ":" + t) ? ok : missing).push({ id: String(p.id), name: String(p.name || p.id), token: t });
+      }
+      return { ok, missing, line: ok.map((p) => p.id + ":" + p.token).join(",") };
+    }
+    module2.exports = { makePancake, collectTokens, normPhone, parseTokens, SCHEMA: SCHEMA2 };
+  }
+});
+
 // src/work.js
 var require_work = __commonJS({
   "src/work.js"(exports2, module2) {
@@ -22701,11 +22861,12 @@ var makeMail = require_mail();
 var N = require_notify();
 var makeCall = require_call();
 var makeRecord = require_record();
+var PK = require_pancake();
 var PORT = Number(process.env.PORT || 3100);
 var TOKEN_SECRET = process.env.TOKEN_SECRET || "";
 var TOKEN_DAYS = 30;
 var ALLOWED_ORIGINS = String(process.env.ALLOWED_ORIGINS || "*").split(",").map((s) => s.trim()).filter(Boolean);
-var VERSION = 28;
+var VERSION = 29;
 var ROLES = ["director", "head", "manager", "employee"];
 var PARENT_ROLE = { head: "director", manager: "head", employee: "manager" };
 var ROLE_NAME = { director: "Gi\xE1m \u0111\u1ED1c", head: "Tr\u01B0\u1EDFng ph\xF2ng", manager: "Qu\u1EA3n l\xFD", employee: "Nh\xE2n vi\xEAn" };
@@ -22740,6 +22901,7 @@ CREATE INDEX IF NOT EXISTS reports_user ON reports(user_id);
 `;
 async function migrate() {
   await pool.query(SCHEMA);
+  await pool.query(PK.SCHEMA);
   await pool.query(N.SCHEMA);
   await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS active boolean NOT NULL DEFAULT true");
   await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS email text NOT NULL DEFAULT ''");
@@ -22757,6 +22919,7 @@ var deny = (msg) => {
 };
 var Call = makeCall({ url: process.env.CALL_APP_URL, secret: process.env.CALL_SECRET, AppError });
 var Rec = makeRecord({ url: process.env.CALL_APP_URL, secret: process.env.CALL_SECRET, dir: process.env.GHI_AM_DIR, base: process.env.GHI_AM_BASE });
+var Pk = PK.makePancake({ tokens: process.env.PANCAKE_TOKENS, secret: process.env.CALL_SECRET, pool, api: process.env.PANCAKE_API || void 0 });
 var authError = (msg) => new AppError(msg || "Phi\xEAn \u0111\u0103ng nh\u1EADp \u0111\xE3 h\u1EBFt h\u1EA1n, vui l\xF2ng \u0111\u0103ng nh\u1EADp l\u1EA1i.", true);
 var str = (v) => v === null || v === void 0 ? "" : String(v);
 var num = (v) => Number(v) || 0;
@@ -23415,6 +23578,11 @@ async function handle(req, res) {
         if (gc.me.role !== "director" && gc.me.role !== "head") deny("B\u1EA1n kh\xF4ng c\xF3 quy\u1EC1n xem m\u1EE5c n\xE0y.");
         return send(res, { ok: true, ghiAm: await Rec.status() });
       }
+      if (url.searchParams.get("pancake")) {
+        const pc = await ctx(viewer2);
+        if (pc.me.role !== "director" && pc.me.role !== "head") deny("B\u1EA1n kh\xF4ng c\xF3 quy\u1EC1n xem m\u1EE5c n\xE0y.");
+        return send(res, { ok: true, pancake: await Pk.status() });
+      }
       if (url.searchParams.get("call")) {
         const cc = await ctx(viewer2);
         const team = cc.me.role === "manager" ? cc.users.filter((u) => canManage(cc, u.id)).map((u) => u.username) : [];
@@ -23456,6 +23624,7 @@ async function handle(req, res) {
       bumpVersion();
       return send(res, { ok: true, version: dataVersion, attachment: file });
     }
+    if (url.pathname.endsWith("/pancake")) return await Pk.open(res, new URLSearchParams(await readBody(req)));
     let body;
     try {
       body = JSON.parse(await readBody(req) || "{}");
@@ -23599,6 +23768,14 @@ function printImport(r) {
 }
 async function main() {
   const cmd = process.argv[2];
+  if (cmd === "pancake-tokens") {
+    const t = await PK.collectTokens(fs.readFileSync(0, "utf8").trim(), { api: process.env.PANCAKE_API || void 0, create: process.argv.includes("--create") });
+    t.ok.forEach((p) => console.error("  \u2713 " + p.name));
+    t.missing.forEach((p) => console.error("  ! Ch\u01B0a c\xF3 m\xE3: " + p.name));
+    console.log(t.missing.length);
+    console.log(t.line);
+    return pool.end();
+  }
   for (let i = 0; ; i++) {
     try {
       await migrate();
@@ -23641,6 +23818,7 @@ async function main() {
   }).listen(PORT, () => console.log("OKR API v" + VERSION + " listening on " + PORT));
   runDueRecurring();
   setInterval(runDueRecurring, 5 * 6e4).unref();
+  Pk.start();
   Rec.start();
   runFlowSla();
   setInterval(runFlowSla, 5 * 6e4).unref();

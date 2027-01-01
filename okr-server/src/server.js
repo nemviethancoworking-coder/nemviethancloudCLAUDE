@@ -1,5 +1,6 @@
 /**
  * OKR Weekly — API máy chủ (Node.js + PostgreSQL), thay cho Apps Script (Code.gs v4).
+ * v29: nút Pancake cạnh tên khách: POST /pancake mở đúng hội thoại, GET ?pancake=1 xem tình trạng ghép. Xem src/pancake.js.
  * v25: module Check gọi khách: GET ?call=1 cấp link kèm vé đăng nhập một lần cho web app Apps Script. Xem src/call.js.
  * v22: module Quy trình kiểu Base Workflow (src/flow.js): quy trình → giai đoạn → job, SLA, todo bắt buộc, trường tuỳ chỉnh, chuyển tiếp giữa quy trình, báo cáo.
  *      GET ?flow=list|wf|job|mine|activity|report, POST /flow-upload (tệp đính kèm job), 6 loại thông báo mới (wf*), quét quá hạn SLA nền.
@@ -33,12 +34,13 @@ const makeMail = require('./mail');
 const N = require('./notify');
 const makeCall = require('./call');
 const makeRecord = require('./record');
+const PK = require('./pancake');
 
 const PORT = Number(process.env.PORT || 3100);
 const TOKEN_SECRET = process.env.TOKEN_SECRET || '';
 const TOKEN_DAYS = 30;
 const ALLOWED_ORIGINS = String(process.env.ALLOWED_ORIGINS || '*').split(',').map(s => s.trim()).filter(Boolean);
-const VERSION = 28;
+const VERSION = 29;
 const ROLES = ['director', 'head', 'manager', 'employee'];
 const PARENT_ROLE = { head: 'director', manager: 'head', employee: 'manager' };
 const ROLE_NAME = { director: 'Giám đốc', head: 'Trưởng phòng', manager: 'Quản lý', employee: 'Nhân viên' };
@@ -73,6 +75,7 @@ CREATE INDEX IF NOT EXISTS reports_user ON reports(user_id);
 `;
 async function migrate() {
   await pool.query(SCHEMA);
+  await pool.query(PK.SCHEMA);                                                                          // v29: số điện thoại ↔ hội thoại Pancake
   await pool.query(N.SCHEMA);                                                                              // v14: hộp thông báo trong app
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS active boolean NOT NULL DEFAULT true');   // v6: khoá tài khoản
   await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS email text NOT NULL DEFAULT ''");          // v12: email nhận thông báo
@@ -85,6 +88,7 @@ class AppError extends Error { constructor(msg, auth) { super(msg); this.auth = 
 const deny = msg => { throw new AppError(msg || 'Bạn không có quyền thực hiện thao tác này.'); };
 const Call = makeCall({ url: process.env.CALL_APP_URL, secret: process.env.CALL_SECRET, AppError });
 const Rec = makeRecord({ url: process.env.CALL_APP_URL, secret: process.env.CALL_SECRET, dir: process.env.GHI_AM_DIR, base: process.env.GHI_AM_BASE });
+const Pk = PK.makePancake({ tokens: process.env.PANCAKE_TOKENS, secret: process.env.CALL_SECRET, pool, api: process.env.PANCAKE_API || undefined });
 const authError = msg => new AppError(msg || 'Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.', true);
 const str = v => (v === null || v === undefined) ? '' : String(v);
 const num = v => Number(v) || 0;
@@ -598,6 +602,11 @@ async function handle(req, res) {
         if (gc.me.role !== 'director' && gc.me.role !== 'head') deny('Bạn không có quyền xem mục này.');
         return send(res, { ok: true, ghiAm: await Rec.status() });
       }
+      if (url.searchParams.get('pancake')) {                                                           // v29: tình trạng ghép Pancake, chỉ Giám đốc và Trưởng phòng
+        const pc = await ctx(viewer);
+        if (pc.me.role !== 'director' && pc.me.role !== 'head') deny('Bạn không có quyền xem mục này.');
+        return send(res, { ok: true, pancake: await Pk.status() });
+      }
       if (url.searchParams.get('call')) {                                                              // module Check gọi khách (v25): vé đăng nhập một lần
         const cc = await ctx(viewer);                                                                  // v27: Quản lý được xem cuộc gọi của nhân sự dưới quyền
         const team = cc.me.role === 'manager' ? cc.users.filter(u => canManage(cc, u.id)).map(u => u.username) : [];
@@ -639,6 +648,7 @@ async function handle(req, res) {
       bumpVersion();
       return send(res, { ok: true, version: dataVersion, attachment: file });
     }
+    if (url.pathname.endsWith('/pancake')) return await Pk.open(res, new URLSearchParams(await readBody(req)));   // v29: nút Pancake, xác thực bằng vé đã ký
     let body;
     try { body = JSON.parse(await readBody(req) || '{}'); } catch (e) { throw e instanceof AppError ? e : new AppError('Dữ liệu gửi lên không hợp lệ.'); }
     const action = body.action, p = body.payload || {};
@@ -753,6 +763,11 @@ function printImport(r) {
 /* ---------------- Khởi động ---------------- */
 async function main() {
   const cmd = process.argv[2];
+  if (cmd === 'pancake-tokens') {                                                                       // install.sh gọi, mã tài khoản qua stdin; mã trang in ra stdout để ghi vào .env, tên trang in ra stderr cho người cài xem
+    const t = await PK.collectTokens(fs.readFileSync(0, 'utf8').trim(), { api: process.env.PANCAKE_API || undefined, create: process.argv.includes('--create') });
+    t.ok.forEach(p => console.error('  ✓ ' + p.name)); t.missing.forEach(p => console.error('  ! Chưa có mã: ' + p.name));
+    console.log(t.missing.length); console.log(t.line); return pool.end();
+  }
   for (let i = 0; ; i++) { try { await migrate(); break; } catch (e) { if (i > 30) throw e; await new Promise(r => setTimeout(r, 2000)); } }
   if (cmd === 'import-gas') { printImport(await importFromGas()); return pool.end(); }
   if (cmd === 'import-file') { printImport(await importDB(JSON.parse(fs.readFileSync(process.argv[3], 'utf8')), { force: process.argv.includes('--force') })); return pool.end(); }
@@ -771,6 +786,7 @@ async function main() {
   if (!TOKEN_SECRET || TOKEN_SECRET.length < 32) throw new Error('TOKEN_SECRET chưa được đặt (>= 32 ký tự).');
   http.createServer((req, res) => { handle(req, res); }).listen(PORT, () => console.log('OKR API v' + VERSION + ' listening on ' + PORT));
   runDueRecurring(); setInterval(runDueRecurring, 5 * 60e3).unref();                                    // việc lặp lại đến ngày thì tự xuất hiện
+  Pk.start();                                                                                           // lấy danh sách khách Pancake (v29)
   Rec.start();                                                                                          // tải ghi âm Mitek về giữ (v28)
   runFlowSla(); setInterval(runFlowSla, 5 * 60e3).unref();                                               // job quá hạn SLA thì báo chuông (v22)
 }
