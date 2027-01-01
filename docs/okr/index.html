@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="theme-color" content="#2f6fed">
-<meta name="app-build" content="2027-01-01-v25">
+<meta name="app-build" content="2027-01-01-v26">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -692,7 +692,14 @@ function normalize(db){
 }
 
 /* ---------- Lưu trữ ---------- */
-function load(){ try { const raw = localStorage.getItem(STORE_KEY); DB = normalize(raw ? JSON.parse(raw) : null); } catch(e){ DB = null; } if(!DB){ DB = seedData(); } save(); }
+/* v26: chưa đăng nhập thì trong máy không giữ dữ liệu nào; đăng xuất là xoá bản sao. */
+const LAST_USER_KEY = 'okr_last_user';
+const emptyDB = () => normalize({ okrs:[] });
+function load(){
+  try { const raw = online() && !session() ? null : localStorage.getItem(STORE_KEY); DB = normalize(raw ? JSON.parse(raw) : null); } catch(e){ DB = null; }
+  if(!DB) DB = online() ? emptyDB() : seedData();
+  save();
+}
 function save(){
   // Bản sao trong trình duyệt chỉ để mở app nhanh; nếu vượt dung lượng (~5MB) thì bỏ qua, dữ liệu gốc vẫn ở máy chủ.
   try { localStorage.setItem(STORE_KEY, JSON.stringify(DB)); }
@@ -736,8 +743,10 @@ async function apiLoad(){
   setBusy(true);
   try {
     const u = apiUrl(), tk = token();
+    if(!tk){ await apiFetch(u + (u.includes('?') ? '&' : '?') + 'ping=1&t=' + Date.now()); sync.error = null; return; }      // màn đăng nhập: chỉ hỏi máy chủ còn sống không
     const v = sync.version && DB ? '&v=' + encodeURIComponent(sync.version) : '';
     const j = await apiFetch(u + (u.includes('?') ? '&' : '?') + 't=' + Date.now() + (tk ? '&token=' + encodeURIComponent(tk) : '') + v);
+    if(token() !== tk) return;                               // đã đăng xuất / đổi người trong lúc chờ → bỏ dữ liệu này
     if(!j.unchanged){ DB = normalize(j.db); save(); sync.version = j.version || null; }      // không có gì mới → giữ nguyên
     sync.error = null; sync.lastAt = new Date();
   }
@@ -777,10 +786,9 @@ function scheduleRefresh(){ clearTimeout(refreshTimer); refreshTimer = setTimeou
 /* Token hết hạn / không hợp lệ → đăng xuất, yêu cầu đăng nhập lại. */
 function forceLogout(msg){
   localStorage.removeItem(SESSION_KEY); sync.version = null; W.reset(); Fl.reset(); Call.reset(); ntReset();
-  if(online() && DB){ DB.tasks = []; save(); }
+  if(online()){ DB = emptyDB(); save(); }
   document.getElementById('modal').innerHTML = '';
   render(); toast(msg || 'Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.', 'error');
-  apiLoad().then(() => { if(!session()) render(); }).catch(() => {});   // tải lại danh sách tài khoản mới nhất cho màn đăng nhập
 }
 /* Áp dụng thay đổi ngay tại máy (localFn), rồi đẩy lên Sheet nếu đang bật đồng bộ. */
 async function mutate(action, payload, localFn, successMsg){
@@ -1193,7 +1201,8 @@ function render(){
 
 /* ---------- Màn hình đăng nhập ---------- */
 function viewLogin(){
-  const list = DB.users.filter(isActive).sort((a,b) => ROLE_RANK[a.role] - ROLE_RANK[b.role]);
+  const list = online() ? [] : DB.users.filter(isActive).sort((a,b) => ROLE_RANK[a.role] - ROLE_RANK[b.role]);      // danh sách tài khoản chỉ hiện ở chế độ mẫu ngoại tuyến
+  let last = ''; try { last = localStorage.getItem(LAST_USER_KEY) || ''; } catch(e){}
   return `
   <div class="min-h-screen flex items-center justify-center p-4">
     <div class="w-full max-w-[880px] grid md:grid-cols-5 card overflow-hidden shadow-sm">
@@ -1204,20 +1213,21 @@ function viewLogin(){
           <p class="text-slate-300 text-[13px] mt-2 leading-relaxed">Hệ thống quản trị OKRs & báo cáo họp tuần dành cho Nhân viên, Quản lý và Giám đốc. Theo dõi mục tiêu, check-in tiến độ và biến giải pháp thành đầu việc.</p>
         </div>
         <div class="text-[11.5px] text-slate-400">
-          <div class="flex items-center gap-2"><span class="${syncDotClass()}"></span>${online() ? (sync.error ? 'Không kết nối được máy chủ' : 'Đã kết nối máy chủ') : 'Chế độ ngoại tuyến'}</div>
+          <div class="flex items-center gap-2"><span id="sync-dot" class="${syncDotClass()}"></span>${online() ? (sync.error ? 'Không kết nối được máy chủ' : 'Đã kết nối máy chủ') : 'Chế độ ngoại tuyến'}</div>
         </div>
       </div>
       <div class="md:col-span-3 p-8">
         <h3 class="text-lg font-semibold text-slate-900">Đăng nhập</h3>
-        <p class="text-gray-500 text-[13px] mt-1">Chọn một tài khoản bên dưới hoặc nhập thông tin.</p>
+        <p class="text-gray-500 text-[13px] mt-1">Nhập tên đăng nhập và mật khẩu của bạn.</p>
         <form class="mt-5 space-y-3.5" onsubmit="event.preventDefault();A.login()">
-          <div><label class="label">Tên đăng nhập</label><input id="lg-user" class="input" placeholder="admin" autocomplete="username"></div>
+          <div><label class="label">Tên đăng nhập</label><input id="lg-user" class="input" value="${esc(last)}" autocomplete="username" autocapitalize="none" spellcheck="false"></div>
           <div><label class="label">Mật khẩu</label><input id="lg-pass" type="password" class="input" placeholder="••••••" autocomplete="current-password"></div>
           <div id="lg-err" class="text-red-600 text-[13px] hidden"></div>
           <button id="lg-btn" class="btn btn-primary w-full justify-center">Đăng nhập</button>
         </form>
+        ${online() ? '<p class="text-gray-500 text-[12.5px] mt-5">Quên tên đăng nhập hoặc mật khẩu? Liên hệ Giám đốc để được cấp lại.</p>' : `
         <div class="mt-6">
-          <div class="section-title mb-2">${online() ? 'Tài khoản' : 'Tài khoản mẫu (mật khẩu: 123456)'}</div>
+          <div class="section-title mb-2">Tài khoản mẫu (mật khẩu: 123456)</div>
           <div class="border border-gray-200 rounded-lg divide-y divide-gray-100 max-h-[300px] overflow-y-auto">
             ${list.map(u => `
               <div class="flex items-center gap-3 px-3 py-2 hover:bg-gray-50 cursor-pointer" onclick="A.fillLogin('${esc(u.username)}')">
@@ -1227,7 +1237,7 @@ function viewLogin(){
                 ${roleBadge(u)}
               </div>`).join('')}
           </div>
-        </div>
+        </div>`}
       </div>
     </div>
   </div>`;
@@ -1807,10 +1817,11 @@ const A = {
       if(!u) return fail('Sai tên đăng nhập hoặc mật khẩu.');
       if(!isActive(u)) return fail('Tài khoản này đã bị khoá. Liên hệ Giám đốc nếu cần mở lại.');
     }
+    try { localStorage.setItem(LAST_USER_KEY, un); } catch(e){}
     setSession(u.id, tk); state = { ...state, view:'dashboard', reportId:null, dashUser:'all', ckUser:'all', ckWeek:'all', taskStatus:'all', taskUser:'all', okrUser:'all', okrStatus:'all' };
     render(); toast(`Xin chào, ${u.name}!`, 'info'); ntFetch();
   },
-  logout(){ localStorage.removeItem(SESSION_KEY); sync.version = null; W.reset(); Fl.reset(); Call.reset(); ntReset(); if(online()){ DB.tasks = []; save(); } render(); },
+  logout(){ localStorage.removeItem(SESSION_KEY); sync.version = null; W.reset(); Fl.reset(); Call.reset(); ntReset(); if(online()){ DB = emptyDB(); save(); } render(); },
   refresh(){ refreshFromServer(false); if(state.view === 'tasks'){ W.reload(); Fl.ensureTodos(true); } else if(state.view === 'flow') Fl.reload(); },
   selectReport(id){ state.reportId = id; render(); if(window.matchMedia && matchMedia('(max-width:1023px)').matches){ const d = document.getElementById('report-detail'); if(d) d.scrollIntoView({ block:'start' }); } },
   /* Hộp thông báo (v14) */
@@ -2112,12 +2123,12 @@ function linkSeedTasks(){ let changed = false; DB.tasks.forEach(t => { if(t.repo
 document.addEventListener('keydown', e => { if(e.key === 'Escape'){ A.ntClose(); A.cancelModal(); } });
 ['input','change'].forEach(ev => document.getElementById('modal').addEventListener(ev, () => { modalDirty = true; }));
 async function init(){
+  if(online() && session() && !token()) localStorage.removeItem(SESSION_KEY);       // phiên cũ (trước v3) không có token → đăng nhập lại
   load(); linkSeedTasks();
   if(online()){
-    if(session() && !token()) localStorage.removeItem(SESSION_KEY);       // phiên cũ (trước v3) không có token → đăng nhập lại
     document.getElementById('app').innerHTML = `<div class="min-h-screen flex items-center justify-center text-gray-500 text-sm"><div class="flex items-center gap-3"><span class="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse"></span>Đang tải dữ liệu...</div></div>`;
     try { await apiLoad(); }
-    catch(e){ if(e.auth){ localStorage.removeItem(SESSION_KEY); DB.tasks = []; save(); toast(e.message, 'error'); } else toast('Không tải được dữ liệu mới, đang dùng dữ liệu đã lưu trên máy. ' + e.message, 'error'); }
+    catch(e){ if(e.auth){ localStorage.removeItem(SESSION_KEY); DB = emptyDB(); save(); toast(e.message, 'error'); } else toast('Không tải được dữ liệu mới, đang dùng dữ liệu đã lưu trên máy. ' + e.message, 'error'); }
   }
   render();
   if(session()) ntFetch();

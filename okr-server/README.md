@@ -97,3 +97,8 @@ Mục **Check gọi khách** (`docs/okr/call.js`) nhúng web app Apps Script "Ch
 - **Phía Apps Script**: Script Property `OKR_BI_MAT` = đúng giá trị `CALL_SECRET`.
 - **Ghép người**: cột **TÀI KHOẢN OKR** trong tab WEBAPP NHÂN VIÊN của Google Sheet. Dòng `ADMIN` là những người xem được tất cả, cách nhau bằng dấu phẩy.
 - **Cập nhật**: Apps Script và máy chủ **trước**, rồi mới hợp nhất giao diện.
+
+## Chặn dữ liệu khi chưa đăng nhập (v26)
+- Trước v26, GET không kèm `token` vẫn trả toàn bộ nhân sự, OKR và báo cáo tuần. Từ v26 mọi GET (trừ `/health` và `?ping=1`) đều cần phiên đăng nhập hợp lệ.
+- Màn đăng nhập không còn danh sách tài khoản; app nhớ tên đăng nhập dùng gần nhất trên máy đó. Đăng xuất hoặc hết phiên thì xoá bản sao dữ liệu trong trình duyệt.
+- **Cập nhật**: giao diện **trước**, máy chủ ngay sau đó. Giao diện v26 chạy được với cả máy chủ cũ.

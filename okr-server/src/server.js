@@ -37,7 +37,7 @@ const PORT = Number(process.env.PORT || 3100);
 const TOKEN_SECRET = process.env.TOKEN_SECRET || '';
 const TOKEN_DAYS = 30;
 const ALLOWED_ORIGINS = String(process.env.ALLOWED_ORIGINS || '*').split(',').map(s => s.trim()).filter(Boolean);
-const VERSION = 25;
+const VERSION = 26;
 const ROLES = ['director', 'head', 'manager', 'employee'];
 const PARENT_ROLE = { head: 'director', manager: 'head', employee: 'manager' };
 const ROLE_NAME = { director: 'Giám đốc', head: 'Trưởng phòng', manager: 'Quản lý', employee: 'Nhân viên' };
@@ -584,32 +584,27 @@ async function handle(req, res) {
         const fc = await ctx(await verifyToken(tok));
         return await (fileM[1].startsWith('wf') ? F.download(fc, res, fileM[1]) : W.download(fc, res, fileM[1]));   // mã tệp của Quy trình bắt đầu bằng "wf"
       }
-      const viewer = tok ? await verifyToken(tok) : null;
+      const viewer = await verifyToken(tok);                                                           // v26: chưa đăng nhập thì không trả bất kỳ dữ liệu nào
       if (url.searchParams.get('notif')) {                                                             // hộp thông báo của người xem (nv = dấu phiên bản app đang có)
-        if (!viewer) throw authError('Vui lòng đăng nhập lại để tiếp tục.');
         const nv = stampOf(viewer.id);
         if (url.searchParams.get('nv') === nv) return send(res, { ok: true, unchanged: true, nv });
         return send(res, { ok: true, nv, ...(await N.list(pool, viewer.id)) }, 200, req);
       }
       if (url.searchParams.get('call')) {                                                              // module Check gọi khách (v25): vé đăng nhập một lần
-        if (!viewer) throw authError('Vui lòng đăng nhập lại để tiếp tục.');
         return send(res, { ok: true, url: Call.ticketUrl(viewer) });
       }
       if (url.searchParams.get('flow')) {                                                              // module Quy trình (v22): danh sách / chi tiết quy trình / job / của tôi / báo cáo
-        if (!viewer) throw authError('Vui lòng đăng nhập lại để tiếp tục.');
         const fp = Object.fromEntries(url.searchParams.entries());
         if (fp.v && fp.v === dataVersion && fp.flow !== 'report') return send(res, { ok: true, unchanged: true, version: dataVersion });
         const v = dataVersion;
         return send(res, { ok: true, version: v, ...(await F.load(await ctx(viewer), str(fp.flow), fp)) }, 200, req);
       }
       if (url.searchParams.get('work')) {                                                              // màn Công việc: dữ liệu theo workspace đang chọn
-        if (!viewer) throw authError('Vui lòng đăng nhập lại để tiếp tục.');
         if (url.searchParams.get('v') && url.searchParams.get('v') === dataVersion) return send(res, { ok: true, unchanged: true, version: dataVersion });
         const v = dataVersion, users = (await publicPart()).users;
         return send(res, { ok: true, version: v, work: await W.loadWork(viewer, str(url.searchParams.get('ws')), users) }, 200, req);
       }
       if (url.searchParams.get('workTask')) {                                                          // chi tiết 1 công việc: bình luận + tệp
-        if (!viewer) throw authError('Vui lòng đăng nhập lại để tiếp tục.');
         return send(res, { ok: true, ...(await W.loadTaskDetail(await ctx(viewer), str(url.searchParams.get('workTask')))) }, 200, req);
       }
       if (url.searchParams.get('v') && url.searchParams.get('v') === dataVersion) return send(res, { ok: true, unchanged: true, version: dataVersion });

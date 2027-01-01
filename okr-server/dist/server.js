@@ -22382,7 +22382,7 @@ var PORT = Number(process.env.PORT || 3100);
 var TOKEN_SECRET = process.env.TOKEN_SECRET || "";
 var TOKEN_DAYS = 30;
 var ALLOWED_ORIGINS = String(process.env.ALLOWED_ORIGINS || "*").split(",").map((s) => s.trim()).filter(Boolean);
-var VERSION = 25;
+var VERSION = 26;
 var ROLES = ["director", "head", "manager", "employee"];
 var PARENT_ROLE = { head: "director", manager: "head", employee: "manager" };
 var ROLE_NAME = { director: "Gi\xE1m \u0111\u1ED1c", head: "Tr\u01B0\u1EDFng ph\xF2ng", manager: "Qu\u1EA3n l\xFD", employee: "Nh\xE2n vi\xEAn" };
@@ -23079,32 +23079,27 @@ async function handle(req, res) {
         const fc = await ctx(await verifyToken(tok));
         return await (fileM[1].startsWith("wf") ? F.download(fc, res, fileM[1]) : W.download(fc, res, fileM[1]));
       }
-      const viewer2 = tok ? await verifyToken(tok) : null;
+      const viewer2 = await verifyToken(tok);
       if (url.searchParams.get("notif")) {
-        if (!viewer2) throw authError("Vui l\xF2ng \u0111\u0103ng nh\u1EADp l\u1EA1i \u0111\u1EC3 ti\u1EBFp t\u1EE5c.");
         const nv = stampOf(viewer2.id);
         if (url.searchParams.get("nv") === nv) return send(res, { ok: true, unchanged: true, nv });
         return send(res, { ok: true, nv, ...await N.list(pool, viewer2.id) }, 200, req);
       }
       if (url.searchParams.get("call")) {
-        if (!viewer2) throw authError("Vui l\xF2ng \u0111\u0103ng nh\u1EADp l\u1EA1i \u0111\u1EC3 ti\u1EBFp t\u1EE5c.");
         return send(res, { ok: true, url: Call.ticketUrl(viewer2) });
       }
       if (url.searchParams.get("flow")) {
-        if (!viewer2) throw authError("Vui l\xF2ng \u0111\u0103ng nh\u1EADp l\u1EA1i \u0111\u1EC3 ti\u1EBFp t\u1EE5c.");
         const fp = Object.fromEntries(url.searchParams.entries());
         if (fp.v && fp.v === dataVersion && fp.flow !== "report") return send(res, { ok: true, unchanged: true, version: dataVersion });
         const v = dataVersion;
         return send(res, { ok: true, version: v, ...await F.load(await ctx(viewer2), str(fp.flow), fp) }, 200, req);
       }
       if (url.searchParams.get("work")) {
-        if (!viewer2) throw authError("Vui l\xF2ng \u0111\u0103ng nh\u1EADp l\u1EA1i \u0111\u1EC3 ti\u1EBFp t\u1EE5c.");
         if (url.searchParams.get("v") && url.searchParams.get("v") === dataVersion) return send(res, { ok: true, unchanged: true, version: dataVersion });
         const v = dataVersion, users = (await publicPart()).users;
         return send(res, { ok: true, version: v, work: await W.loadWork(viewer2, str(url.searchParams.get("ws")), users) }, 200, req);
       }
       if (url.searchParams.get("workTask")) {
-        if (!viewer2) throw authError("Vui l\xF2ng \u0111\u0103ng nh\u1EADp l\u1EA1i \u0111\u1EC3 ti\u1EBFp t\u1EE5c.");
         return send(res, { ok: true, ...await W.loadTaskDetail(await ctx(viewer2), str(url.searchParams.get("workTask"))) }, 200, req);
       }
       if (url.searchParams.get("v") && url.searchParams.get("v") === dataVersion) return send(res, { ok: true, unchanged: true, version: dataVersion });
