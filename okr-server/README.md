@@ -103,6 +103,13 @@ Mục **Check gọi khách** (`docs/okr/call.js`) nhúng web app Apps Script "Ch
 - Đổi cấp trên trong app OKR thì danh sách đổi theo ở lần mở mục kế tiếp; phiên đang mở giữ danh sách cũ tối đa 6 giờ.
 - **Cập nhật**: web app Apps Script (phiên bản 5) **trước**, máy chủ sau. Phiên bản 4 từ chối vé dài hơn 600 ký tự.
 
+### Ghi âm cuộc gọi (v28)
+- Mitek chỉ giữ file khoảng 2 ngày, nén GSM 06.10 nên trình duyệt không phát được. `src/record.js` tải về `/opt/okr/ghiam/<năm>/<tháng>/<ngày>/` mỗi 30 phút, giữ nguyên bản nén (khoảng 1,6 KB/giây); `src/gsm.js` giải nén ra WAV khi phát.
+- **Danh sách cần tải**: máy chủ gọi web app Apps Script `?dsga=<yêu cầu ký CALL_SECRET>`, nhận đường dẫn các cuộc có nói chuyện trong 4 ngày gần nhất.
+- **Phát**: GET `?ga=<vé>`; vé do web app ký sau khi kiểm tra người xem được khách đó, sống 6 giờ. Không cần token OKR.
+- **Tình trạng kho**: GET `?ghiam=1&token=` (Giám đốc, Trưởng phòng): số file, dung lượng, ổ đĩa còn trống, lỗi gần nhất.
+- Ổ đĩa còn dưới 2 GB thì ngừng lưu, không tự xoá file cũ. Ghi âm **không** nằm trong sao lưu hằng ngày.
+
 ## Chặn dữ liệu khi chưa đăng nhập (v26)
 - Trước v26, GET không kèm `token` vẫn trả toàn bộ nhân sự, OKR và báo cáo tuần. Từ v26 mọi GET (trừ `/health` và `?ping=1`) đều cần phiên đăng nhập hợp lệ.
 - Màn đăng nhập không còn danh sách tài khoản; app nhớ tên đăng nhập dùng gần nhất trên máy đó. Đăng xuất hoặc hết phiên thì xoá bản sao dữ liệu trong trình duyệt.

@@ -30,6 +30,7 @@ services:
     volumes:
       - ./app:/app:ro
       - ./uploads:/data/uploads            # tệp đính kèm công việc (ảnh, PDF, tài liệu) — nằm trong sao lưu hằng ngày
+      - ./ghiam:/data/ghiam                # ghi âm cuộc gọi tải từ Mitek (v28), KHÔNG nằm trong sao lưu hằng ngày
     environment:
       NODE_ENV: production
       UPLOAD_DIR: /data/uploads
@@ -46,6 +47,7 @@ services:
       APP_URL: ${APP_URL:-}
       CALL_APP_URL: ${CALL_APP_URL:-}       # module Check gọi khách; thiếu một trong hai thì module tắt
       CALL_SECRET: ${CALL_SECRET:-}
+      GHI_AM_DIR: /data/ghiam
     ports:
       - "127.0.0.1:${API_PORT}:3100"      # chỉ mở trong máy, Nginx chuyển tiếp /okr-api/ vào đây
     healthcheck:

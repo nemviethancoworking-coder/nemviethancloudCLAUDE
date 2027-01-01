@@ -32,12 +32,13 @@ const { Pool } = require('pg');
 const makeMail = require('./mail');
 const N = require('./notify');
 const makeCall = require('./call');
+const makeRecord = require('./record');
 
 const PORT = Number(process.env.PORT || 3100);
 const TOKEN_SECRET = process.env.TOKEN_SECRET || '';
 const TOKEN_DAYS = 30;
 const ALLOWED_ORIGINS = String(process.env.ALLOWED_ORIGINS || '*').split(',').map(s => s.trim()).filter(Boolean);
-const VERSION = 27;
+const VERSION = 28;
 const ROLES = ['director', 'head', 'manager', 'employee'];
 const PARENT_ROLE = { head: 'director', manager: 'head', employee: 'manager' };
 const ROLE_NAME = { director: 'Giám đốc', head: 'Trưởng phòng', manager: 'Quản lý', employee: 'Nhân viên' };
@@ -83,6 +84,7 @@ async function migrate() {
 class AppError extends Error { constructor(msg, auth) { super(msg); this.auth = !!auth; } }
 const deny = msg => { throw new AppError(msg || 'Bạn không có quyền thực hiện thao tác này.'); };
 const Call = makeCall({ url: process.env.CALL_APP_URL, secret: process.env.CALL_SECRET, AppError });
+const Rec = makeRecord({ url: process.env.CALL_APP_URL, secret: process.env.CALL_SECRET, dir: process.env.GHI_AM_DIR, base: process.env.GHI_AM_BASE });
 const authError = msg => new AppError(msg || 'Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.', true);
 const str = v => (v === null || v === undefined) ? '' : String(v);
 const num = v => Number(v) || 0;
@@ -578,6 +580,7 @@ async function handle(req, res) {
     if (req.method === 'GET') {
       if (url.pathname.endsWith('/health')) { await pool.query('SELECT 1'); return send(res, { ok: true, version: VERSION }); }
       if (url.searchParams.get('ping')) return send(res, { ok: true, ping: 'pong', version: VERSION, backend: 'postgres', time: new Date().toISOString() });
+      if (url.searchParams.get('ga')) return await Rec.serve(req, res, url.searchParams.get('ga'));    // v28: phát ghi âm bằng link đã ký, không cần token
       const tok = url.searchParams.get('token');
       const fileM = url.pathname.match(/\/file\/([A-Za-z0-9_-]+)$/);
       if (fileM) {                                                                                     // tải / xem tệp đính kèm (token trên URL để dùng được với <img>, <a>)
@@ -589,6 +592,11 @@ async function handle(req, res) {
         const nv = stampOf(viewer.id);
         if (url.searchParams.get('nv') === nv) return send(res, { ok: true, unchanged: true, nv });
         return send(res, { ok: true, nv, ...(await N.list(pool, viewer.id)) }, 200, req);
+      }
+      if (url.searchParams.get('ghiam')) {                                                             // v28: tình trạng kho ghi âm, chỉ Giám đốc và Trưởng phòng
+        const gc = await ctx(viewer);
+        if (gc.me.role !== 'director' && gc.me.role !== 'head') deny('Bạn không có quyền xem mục này.');
+        return send(res, { ok: true, ghiAm: await Rec.status() });
       }
       if (url.searchParams.get('call')) {                                                              // module Check gọi khách (v25): vé đăng nhập một lần
         const cc = await ctx(viewer);                                                                  // v27: Quản lý được xem cuộc gọi của nhân sự dưới quyền
@@ -763,6 +771,7 @@ async function main() {
   if (!TOKEN_SECRET || TOKEN_SECRET.length < 32) throw new Error('TOKEN_SECRET chưa được đặt (>= 32 ký tự).');
   http.createServer((req, res) => { handle(req, res); }).listen(PORT, () => console.log('OKR API v' + VERSION + ' listening on ' + PORT));
   runDueRecurring(); setInterval(runDueRecurring, 5 * 60e3).unref();                                    // việc lặp lại đến ngày thì tự xuất hiện
+  Rec.start();                                                                                          // tải ghi âm Mitek về giữ (v28)
   runFlowSla(); setInterval(runFlowSla, 5 * 60e3).unref();                                               // job quá hạn SLA thì báo chuông (v22)
 }
 main().catch(e => { console.error(e.message || e); process.exit(1); });

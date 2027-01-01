@@ -38,9 +38,9 @@ command -v curl >/dev/null || die "Chưa có curl."
 
 # ---------------------------------------------------------------- 1. Tải code
 say "1/6 Tải code vào $DIR"
-mkdir -p "$DIR/backups" "$DIR/app" "$DIR/uploads"
-chown 1000:1000 "$DIR/uploads"           # container API chạy bằng uid 1000 và cần ghi tệp đính kèm vào đây
-chmod 750 "$DIR/uploads"
+mkdir -p "$DIR/backups" "$DIR/app" "$DIR/uploads" "$DIR/ghiam"
+chown 1000:1000 "$DIR/uploads" "$DIR/ghiam"           # container API chạy bằng uid 1000 và cần ghi tệp đính kèm vào đây
+chmod 750 "$DIR/uploads" "$DIR/ghiam"
 for f in dist/server.js docker-compose.yml backup.sh; do
   curl -fsSL "$RAW/$f?t=$TS" -o "$DIR/$(basename "$f").new" || die "Không tải được $f"
 done

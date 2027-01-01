@@ -19870,6 +19870,327 @@ var require_call = __commonJS({
   }
 });
 
+// src/gsm.js
+var require_gsm = __commonJS({
+  "src/gsm.js"(exports2, module2) {
+    "use strict";
+    var FAC = [18431, 20479, 22527, 24575, 26623, 28671, 30719, 32767];
+    var QLB = [3277, 11469, 21299, 32767];
+    var LAR_BITS = [6, 6, 5, 5, 4, 4, 3, 3];
+    var LAR_B = [0, 0, 2048, -2560, 94, -1792, -341, -1144];
+    var LAR_MIC = [-32, -32, -16, -16, -8, -8, -4, -4];
+    var LAR_INVA = [13107, 13107, 13107, 13107, 19223, 17476, 31454, 29708];
+    var BLOCK = 65;
+    var BLOCK_SAMPLES = 320;
+    var RATE = 8e3;
+    var sat = (x) => x > 32767 ? 32767 : x < -32768 ? -32768 : x;
+    var multR = (a, b) => a === -32768 && b === -32768 ? 32767 : a * b + 16384 >> 15;
+    function decodeBlocks(data, out, at) {
+      const dp = new Int16Array(280), v = new Int16Array(9), rp = new Int16Array(8);
+      let prevLar = new Int16Array(8), lar = new Int16Array(8), nrp = 40, msr = 0;
+      let pos = 0;
+      const bits = (n) => {
+        let r = 0;
+        for (let i = 0; i < n; i++, pos++) r |= (data[pos >> 3] >> (pos & 7) & 1) << i;
+        return r;
+      };
+      const erp = new Int16Array(40), xMc = new Int16Array(13);
+      const frames = Math.floor(data.length / BLOCK) * 2;
+      for (let f = 0; f < frames; f++) {
+        for (let i = 0; i < 8; i++) {
+          const t2 = sat((bits(LAR_BITS[i]) + LAR_MIC[i] << 10) - (LAR_B[i] << 1)), u = multR(LAR_INVA[i], t2);
+          lar[i] = sat(u + u);
+        }
+        for (let s = 0; s < 4; s++) {
+          const nc = bits(7), bc = bits(2), mc = bits(2), xmaxc = bits(6);
+          for (let i = 0; i < 13; i++) xMc[i] = bits(3);
+          let exp = xmaxc > 15 ? (xmaxc >> 3) - 1 : 0, mant = xmaxc - (exp << 3);
+          if (mant === 0) {
+            exp = -4;
+            mant = 7;
+          } else {
+            while (mant <= 7) {
+              mant = mant << 1 | 1;
+              exp--;
+            }
+            mant -= 8;
+          }
+          const sh = 6 - exp, rnd = sh > 0 ? 1 << sh - 1 : 0;
+          erp.fill(0);
+          for (let i = 0; i < 13; i++) erp[mc + 3 * i] = sat(multR(FAC[mant], (xMc[i] << 1) - 7 << 12) + rnd) >> sh;
+          if (nc >= 40 && nc <= 120) nrp = nc;
+          const b = QLB[bc], o = 120 + s * 40;
+          for (let k = 0; k < 40; k++) dp[o + k] = sat(erp[k] + multR(b, dp[o + k - nrp]));
+        }
+        for (let k = 0; k < 160; k++) {
+          if (k === 0 || k === 13 || k === 27 || k === 40) {
+            for (let i = 0; i < 8; i++) {
+              const a = prevLar[i], c = lar[i];
+              const l = k === 0 ? sat(sat((a >> 2) + (c >> 2)) + (a >> 1)) : k === 13 ? sat((a >> 1) + (c >> 1)) : k === 27 ? sat(sat((a >> 2) + (c >> 2)) + (c >> 1)) : c;
+              const m = l === -32768 ? 32767 : Math.abs(l), r = m < 11059 ? m << 1 : m < 20070 ? m + 11059 : sat((m >> 2) + 26112);
+              rp[i] = l < 0 ? -r : r;
+            }
+          }
+          let sri = dp[120 + k];
+          for (let i = 7; i >= 0; i--) {
+            sri = sat(sri - multR(rp[i], v[i]));
+            v[i + 1] = sat(v[i] + multR(rp[i], sri));
+          }
+          v[0] = sri;
+          msr = sat(sri + multR(msr, 28180));
+          out.writeInt16LE(sat(msr + msr) & ~7, at);
+          at += 2;
+        }
+        dp.copyWithin(0, 160, 280);
+        const t = prevLar;
+        prevLar = lar;
+        lar = t;
+      }
+    }
+    function parseWav(buf) {
+      if (buf.length < 12 || buf.toString("latin1", 0, 4) !== "RIFF" || buf.toString("latin1", 8, 12) !== "WAVE") return null;
+      let p = 12, format = 0, samples = 0;
+      while (p + 8 <= buf.length) {
+        const id = buf.toString("latin1", p, p + 4), size = buf.readUInt32LE(p + 4), at = p + 8;
+        if (id === "fmt " && at + 2 <= buf.length) format = buf.readUInt16LE(at);
+        else if (id === "fact" && at + 4 <= buf.length) samples = buf.readUInt32LE(at);
+        else if (id === "data") return { format, samples, data: buf.subarray(at, Math.min(buf.length, at + size)) };
+        p = at + size + (size & 1);
+      }
+      return null;
+    }
+    var hasAudio = (buf) => {
+      const w = parseWav(buf);
+      return !!w && w.data.length >= BLOCK;
+    };
+    function toPlayable(buf) {
+      const w = parseWav(buf);
+      if (!w || w.format !== 49) return buf;
+      const n = Math.floor(w.data.length / BLOCK) * BLOCK_SAMPLES * 2, out = Buffer.alloc(44 + n);
+      out.write("RIFF", 0, "latin1");
+      out.writeUInt32LE(36 + n, 4);
+      out.write("WAVEfmt ", 8, "latin1");
+      out.writeUInt32LE(16, 16);
+      out.writeUInt16LE(1, 20);
+      out.writeUInt16LE(1, 22);
+      out.writeUInt32LE(RATE, 24);
+      out.writeUInt32LE(RATE * 2, 28);
+      out.writeUInt16LE(2, 32);
+      out.writeUInt16LE(16, 34);
+      out.write("data", 36, "latin1");
+      out.writeUInt32LE(n, 40);
+      decodeBlocks(w.data, out, 44);
+      return out;
+    }
+    module2.exports = { toPlayable, hasAudio, parseWav };
+  }
+});
+
+// src/record.js
+var require_record = __commonJS({
+  "src/record.js"(exports2, module2) {
+    "use strict";
+    var crypto2 = require("crypto");
+    var fs2 = require("fs");
+    var path = require("path");
+    var { toPlayable, hasAudio } = require_gsm();
+    var PATH_RE = /^20\d\d\/\d\d\/\d\d\/[A-Za-z0-9][A-Za-z0-9._-]{5,150}\.wav$/i;
+    var MAX_BYTES = 3e7;
+    var MIN_FREE = 2e9;
+    var EVERY = 30 * 6e4;
+    var PARALLEL = 3;
+    var CACHE_BYTES = 3e7;
+    module2.exports = function makeRecord2({ url, secret, dir, base, minFree = MIN_FREE, log = console.log }) {
+      const on = /^https?:\/\//.test(url || "") && String(secret || "").length >= 32 && !!dir;
+      base = base || "https://rec-mipbx68.mipbx.vn/";
+      const state = { lastRun: null, error: "", added: 0, missing: 0 };
+      const misses = /* @__PURE__ */ new Map(), pending = /* @__PURE__ */ new Map(), cache = /* @__PURE__ */ new Map();
+      let running = false;
+      const sign2 = (kind, body) => crypto2.createHmac("sha256", secret).update(kind + "|" + body).digest("base64url");
+      const fileOf = (p) => path.join(dir, p);
+      async function get(u, max) {
+        const r = await fetch(u, { signal: AbortSignal.timeout(9e4) });
+        if (!r.ok) {
+          const e = new Error("HTTP " + r.status);
+          e.status = r.status;
+          throw e;
+        }
+        if (Number(r.headers.get("content-length")) > max) throw new Error("File qu\xE1 l\u1EDBn");
+        const b = Buffer.from(await r.arrayBuffer());
+        if (b.length > max) throw new Error("File qu\xE1 l\u1EDBn");
+        return b;
+      }
+      async function room() {
+        const s = await fs2.promises.statfs(dir);
+        return s.bavail * s.bsize;
+      }
+      function load(p) {
+        if (pending.has(p)) return pending.get(p);
+        const job = (async () => {
+          try {
+            return await fs2.promises.readFile(fileOf(p));
+          } catch (e) {
+            if (e.code !== "ENOENT") throw e;
+          }
+          const b = await get(base + p, MAX_BYTES);
+          if (!hasAudio(b)) {
+            const e = new Error("Ghi \xE2m tr\u1ED1ng");
+            e.status = 404;
+            throw e;
+          }
+          try {
+            if (await room() >= minFree) {
+              const f = fileOf(p), tmp = f + "." + crypto2.randomBytes(4).toString("hex") + ".tmp";
+              await fs2.promises.mkdir(path.dirname(f), { recursive: true });
+              await fs2.promises.writeFile(tmp, b);
+              await fs2.promises.rename(tmp, f);
+            } else state.error = "\u1ED4 \u0111\u0129a g\u1EA7n \u0111\u1EA7y, t\u1EA1m d\u1EEBng l\u01B0u ghi \xE2m.";
+          } catch (e) {
+            state.error = "Kh\xF4ng l\u01B0u \u0111\u01B0\u1EE3c ghi \xE2m: " + e.message;
+          }
+          return b;
+        })().finally(() => pending.delete(p));
+        pending.set(p, job);
+        return job;
+      }
+      async function list(now = Date.now()) {
+        const body = Buffer.from(JSON.stringify({ het: Math.floor(now / 1e3) + 120 })).toString("base64url");
+        const b = await get(url + (url.includes("?") ? "&" : "?") + "dsga=" + body + "." + sign2("dsga", body), 5e6);
+        let j;
+        try {
+          j = JSON.parse(b.toString("utf8"));
+        } catch (e) {
+          throw new Error("Web app g\u1ECDi kh\xE1ch ch\u01B0a tr\u1EA3 danh s\xE1ch ghi \xE2m.");
+        }
+        if (!j.ok || !Array.isArray(j.ds)) throw new Error(j.loi || "Web app g\u1ECDi kh\xE1ch kh\xF4ng tr\u1EA3 danh s\xE1ch ghi \xE2m.");
+        return [...new Set(j.ds.filter((p) => PATH_RE.test(p)))];
+      }
+      async function run() {
+        if (!on || running) return state;
+        running = true;
+        const t = { added: 0, missing: 0 };
+        try {
+          state.error = "";
+          await fs2.promises.mkdir(dir, { recursive: true });
+          const all = await list(), keep = new Set(all), todo = [];
+          for (const p of misses.keys()) if (!keep.has(p)) misses.delete(p);
+          for (const p of all) {
+            if ((misses.get(p) || 0) >= 3) {
+              t.missing++;
+              continue;
+            }
+            try {
+              await fs2.promises.access(fileOf(p));
+            } catch (e) {
+              todo.push(p);
+            }
+          }
+          todo.sort();
+          if (todo.length && await room() < minFree) throw new Error("\u1ED4 \u0111\u0129a g\u1EA7n \u0111\u1EA7y, t\u1EA1m d\u1EEBng l\u01B0u ghi \xE2m.");
+          await Promise.all(Array.from({ length: PARALLEL }, async () => {
+            for (let p; p = todo.shift(); ) {
+              try {
+                await load(p);
+                t.added++;
+              } catch (e) {
+                if (e.status === 404) {
+                  misses.set(p, (misses.get(p) || 0) + 1);
+                  t.missing++;
+                } else state.error = e.message;
+              }
+            }
+          }));
+        } catch (e) {
+          state.error = e.message;
+        } finally {
+          running = false;
+          Object.assign(state, t, { lastRun: (/* @__PURE__ */ new Date()).toISOString() });
+        }
+        if (t.added || state.error) log("Ghi \xE2m: th\xEAm " + t.added + ", kh\xF4ng c\xF2n tr\xEAn Mitek " + t.missing + (state.error ? ", l\u1ED7i: " + state.error : ""));
+        return state;
+      }
+      async function playable(p) {
+        const c = cache.get(p);
+        if (c) {
+          cache.delete(p);
+          cache.set(p, c);
+          return c;
+        }
+        const b = toPlayable(await load(p));
+        cache.set(p, b);
+        let total = 0;
+        for (const x of cache.values()) total += x.length;
+        for (const [k, x] of cache) {
+          if (total <= CACHE_BYTES || k === p) break;
+          cache.delete(k);
+          total -= x.length;
+        }
+        if (b.length > CACHE_BYTES) cache.delete(p);
+        return b;
+      }
+      async function serve(req, res, ticket) {
+        const fail = (code, msg) => {
+          res.writeHead(code, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+          res.end(msg);
+        };
+        const m = /^([\w-]{20,600})\.([\w-]{43})$/.exec(String(ticket || ""));
+        if (!on || !m || !crypto2.timingSafeEqual(Buffer.from(m[2]), Buffer.from(sign2("ga", m[1])))) return fail(403, "Link ghi \xE2m kh\xF4ng h\u1EE3p l\u1EC7.");
+        let v;
+        try {
+          v = JSON.parse(Buffer.from(m[1], "base64url"));
+        } catch (e) {
+          return fail(403, "Link ghi \xE2m kh\xF4ng h\u1EE3p l\u1EC7.");
+        }
+        if (!(v.het * 1e3 > Date.now())) return fail(403, "Link ghi \xE2m \u0111\xE3 h\u1EBFt h\u1EA1n.");
+        if (!PATH_RE.test(String(v.p))) return fail(403, "Link ghi \xE2m kh\xF4ng h\u1EE3p l\u1EC7.");
+        let b;
+        try {
+          b = await playable(v.p);
+        } catch (e) {
+          return e.status === 404 ? fail(404, "Ghi \xE2m kh\xF4ng c\xF2n tr\xEAn Mitek.") : fail(502, "Ch\u01B0a l\u1EA5y \u0111\u01B0\u1EE3c ghi \xE2m t\u1EEB Mitek.");
+        }
+        const h = { "Content-Type": "audio/wav", "Accept-Ranges": "bytes", "Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff", "Content-Disposition": "inline" };
+        const r = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || ""));
+        if (r && (r[1] || r[2])) {
+          const from = r[1] ? Number(r[1]) : Math.max(0, b.length - Number(r[2])), to = r[1] && r[2] ? Math.min(Number(r[2]), b.length - 1) : b.length - 1;
+          if (from > to) {
+            res.writeHead(416, { "Content-Range": "bytes */" + b.length });
+            return res.end();
+          }
+          res.writeHead(206, { ...h, "Content-Range": "bytes " + from + "-" + to + "/" + b.length, "Content-Length": to - from + 1 });
+          return res.end(b.subarray(from, to + 1));
+        }
+        res.writeHead(200, { ...h, "Content-Length": b.length });
+        res.end(b);
+      }
+      async function status() {
+        const out = { on, running, ...state, files: 0, bytes: 0, from: "", to: "", free: 0 };
+        if (!on) return out;
+        try {
+          out.free = await room();
+          for (const f of (await fs2.promises.readdir(dir, { recursive: true })).sort()) {
+            const p = f.split(path.sep).join("/");
+            if (!PATH_RE.test(p)) continue;
+            out.files++;
+            out.bytes += (await fs2.promises.stat(fileOf(p))).size;
+            out.from = out.from || p.slice(0, 10);
+            out.to = p.slice(0, 10);
+          }
+        } catch (e) {
+          out.error = out.error || e.message;
+        }
+        return out;
+      }
+      function start() {
+        if (!on) return;
+        setTimeout(run, 15e3).unref();
+        setInterval(run, EVERY).unref();
+      }
+      return { on, run, serve, status, start, sign: sign2 };
+    };
+  }
+});
+
 // src/work.js
 var require_work = __commonJS({
   "src/work.js"(exports2, module2) {
@@ -22379,11 +22700,12 @@ var { Pool } = require_lib2();
 var makeMail = require_mail();
 var N = require_notify();
 var makeCall = require_call();
+var makeRecord = require_record();
 var PORT = Number(process.env.PORT || 3100);
 var TOKEN_SECRET = process.env.TOKEN_SECRET || "";
 var TOKEN_DAYS = 30;
 var ALLOWED_ORIGINS = String(process.env.ALLOWED_ORIGINS || "*").split(",").map((s) => s.trim()).filter(Boolean);
-var VERSION = 27;
+var VERSION = 28;
 var ROLES = ["director", "head", "manager", "employee"];
 var PARENT_ROLE = { head: "director", manager: "head", employee: "manager" };
 var ROLE_NAME = { director: "Gi\xE1m \u0111\u1ED1c", head: "Tr\u01B0\u1EDFng ph\xF2ng", manager: "Qu\u1EA3n l\xFD", employee: "Nh\xE2n vi\xEAn" };
@@ -22434,6 +22756,7 @@ var deny = (msg) => {
   throw new AppError(msg || "B\u1EA1n kh\xF4ng c\xF3 quy\u1EC1n th\u1EF1c hi\u1EC7n thao t\xE1c n\xE0y.");
 };
 var Call = makeCall({ url: process.env.CALL_APP_URL, secret: process.env.CALL_SECRET, AppError });
+var Rec = makeRecord({ url: process.env.CALL_APP_URL, secret: process.env.CALL_SECRET, dir: process.env.GHI_AM_DIR, base: process.env.GHI_AM_BASE });
 var authError = (msg) => new AppError(msg || "Phi\xEAn \u0111\u0103ng nh\u1EADp \u0111\xE3 h\u1EBFt h\u1EA1n, vui l\xF2ng \u0111\u0103ng nh\u1EADp l\u1EA1i.", true);
 var str = (v) => v === null || v === void 0 ? "" : String(v);
 var num = (v) => Number(v) || 0;
@@ -23074,6 +23397,7 @@ async function handle(req, res) {
         return send(res, { ok: true, version: VERSION });
       }
       if (url.searchParams.get("ping")) return send(res, { ok: true, ping: "pong", version: VERSION, backend: "postgres", time: (/* @__PURE__ */ new Date()).toISOString() });
+      if (url.searchParams.get("ga")) return await Rec.serve(req, res, url.searchParams.get("ga"));
       const tok = url.searchParams.get("token");
       const fileM = url.pathname.match(/\/file\/([A-Za-z0-9_-]+)$/);
       if (fileM) {
@@ -23085,6 +23409,11 @@ async function handle(req, res) {
         const nv = stampOf(viewer2.id);
         if (url.searchParams.get("nv") === nv) return send(res, { ok: true, unchanged: true, nv });
         return send(res, { ok: true, nv, ...await N.list(pool, viewer2.id) }, 200, req);
+      }
+      if (url.searchParams.get("ghiam")) {
+        const gc = await ctx(viewer2);
+        if (gc.me.role !== "director" && gc.me.role !== "head") deny("B\u1EA1n kh\xF4ng c\xF3 quy\u1EC1n xem m\u1EE5c n\xE0y.");
+        return send(res, { ok: true, ghiAm: await Rec.status() });
       }
       if (url.searchParams.get("call")) {
         const cc = await ctx(viewer2);
@@ -23312,6 +23641,7 @@ async function main() {
   }).listen(PORT, () => console.log("OKR API v" + VERSION + " listening on " + PORT));
   runDueRecurring();
   setInterval(runDueRecurring, 5 * 6e4).unref();
+  Rec.start();
   runFlowSla();
   setInterval(runFlowSla, 5 * 6e4).unref();
 }
