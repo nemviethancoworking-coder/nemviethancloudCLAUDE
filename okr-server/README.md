@@ -120,3 +120,9 @@ Mục **Check gọi khách** (`docs/okr/call.js`) nhúng web app Apps Script "Ch
 - **Nối Pancake** (một lần, hoặc khi thêm trang mới): `curl -fsSL <link install.sh> | PANCAKE=1 bash`, dán API Access Token của tài khoản quản trị. Mã tài khoản không được lưu; `.env` chỉ giữ `PANCAKE_TOKENS` là mã của từng trang (không hết hạn trừ khi tạo lại trong Pancake).
 - **Đồng bộ** (`src/pancake.js`): 10 phút một lần qua API chính thức `page_customers`, lần đầu lấy 150 ngày gần nhất. Số điện thoại lấy từ số Pancake nhận ra trong tin nhắn và số nhân viên viết trong Ghi chú của hội thoại (v30); mỗi ngày quét lại 45 ngày. Chỉ lưu số điện thoại, tên, mã khách và ngày cập nhật.
 - **Tình trạng**: GET `?pancake=1&token=` (Giám đốc, Trưởng phòng): số trang đã nối, số điện thoại đã ghép, lỗi từng trang.
+
+### Trạng thái đơn POSCake (v31)
+- Web app gọi POST `/don` `{pk, ds: [số]}` (vé `pk` như nút Pancake), nhận `xn` (Đã xác nhận), `moi` (Mới) và `du` (đã lấy đủ đơn cũ chưa; chưa đủ thì không hiện NOPE).
+- **Quy tắc đã chốt**: có một đơn qua bước Mới (kể cả gửi, nhận, hoàn, huỷ) là Đã xác nhận; chỉ có đơn Mới / Chờ xác nhận là Mới; không có đơn là NOPE. Đơn đã xoá không tính.
+- **Nối POSCake** (một lần): `curl -fsSL <link install.sh> | POSCAKE=1 bash`, dán API Key chỉ đọc (Cấu hình → Ứng dụng → Webhook/API → API Key). Lưu ở `.env`: `POSCAKE_KEY`, `POSCAKE_SHOP`.
+- **Đồng bộ** (`src/poscake.js`): 10 phút một lần theo ngày cập nhật đơn; bảng `pos_orders` chỉ giữ mã đơn, số điện thoại, trạng thái. Tình trạng: GET `?poscake=1&token=` (Giám đốc, Trưởng phòng).

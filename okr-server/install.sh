@@ -139,6 +139,19 @@ if [ "${PANCAKE:-}" = 1 ]; then
   unset PKT OUT OUT2 LINE
 fi
 
+# Trạng thái đơn POSCake (v31): chạy với POSCAKE=1 để nhập hoặc thay mã chỉ đọc của cửa hàng.
+if [ "${POSCAKE:-}" = 1 ]; then
+  say "Nối với POSCake"
+  PSK=$(asks "  Dán mã API Key của POSCake rồi Enter (màn hình không hiện chữ): "); PSK=$(printf '%s' "$PSK" | tr -d '[:space:]')
+  if [ -z "$PSK" ]; then warn "Chưa nhập mã, bỏ qua bước nối POSCake."
+  elif N=$(printf '%s' "$PSK" | dc exec -T api node /app/server.js poscake-check); then
+    setenv POSCAKE_KEY "$PSK"; dc up -d < /dev/null
+    for i in $(seq 1 60); do curl -fsS "http://127.0.0.1:$API_PORT/health" >/dev/null 2>&1 && break; sleep 2; done
+    ok "Đã nối POSCake ($N đơn có thay đổi trong 24 giờ qua). Lần đầu cần một lúc để lấy hết đơn cũ."
+  else warn "POSCake không nhận mã này. Chạy lại lệnh để thử lại, app vẫn chạy bình thường."; fi
+  unset PSK N
+fi
+
 # ---------------------------------------------------------------- 4. Nginx /okr-api/
 say "4/6 Cấu hình Nginx: https://$DOMAIN/okr-api/"
 mkdir -p /etc/nginx/snippets

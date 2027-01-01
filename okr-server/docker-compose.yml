@@ -48,6 +48,8 @@ services:
       CALL_APP_URL: ${CALL_APP_URL:-}       # module Check gọi khách; thiếu một trong hai thì module tắt
       CALL_SECRET: ${CALL_SECRET:-}
       GHI_AM_DIR: /data/ghiam
+      POSCAKE_KEY: ${POSCAKE_KEY:-}         # trạng thái đơn POSCake (v31); tạo bằng POSCAKE=1 install.sh
+      POSCAKE_SHOP: ${POSCAKE_SHOP:-100031421}
       PANCAKE_TOKENS: ${PANCAKE_TOKENS:-}   # nút Pancake (v29); tạo bằng PANCAKE=1 install.sh, thiếu thì nút chỉ giúp chép số
     ports:
       - "127.0.0.1:${API_PORT}:3100"      # chỉ mở trong máy, Nginx chuyển tiếp /okr-api/ vào đây

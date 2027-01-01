@@ -20343,7 +20343,7 @@ CREATE TABLE IF NOT EXISTS pancake_sync (page_id text PRIMARY KEY, until_ts bigi
           setInterval(run, EVERY).unref();
         }
       }
-      return { on, run, find, open, status, start, sign: sign2 };
+      return { on, run, find, open, valid, status, start, sign: sign2 };
     }
     async function collectTokens(userToken, { api = "https://pages.fm/api", create = false } = {}) {
       const q = new URLSearchParams({ access_token: userToken, fields: "activated{id,name,settings{page_access_token}}" });
@@ -20361,6 +20361,142 @@ CREATE TABLE IF NOT EXISTS pancake_sync (page_id text PRIMARY KEY, until_ts bigi
       return { ok, missing, line: ok.map((p) => p.id + ":" + p.token).join(",") };
     }
     module2.exports = { makePancake, collectTokens, normPhone, phonesOf, parseTokens, SCHEMA: SCHEMA2 };
+  }
+});
+
+// src/poscake.js
+var require_poscake = __commonJS({
+  "src/poscake.js"(exports2, module2) {
+    "use strict";
+    var { normPhone } = require_pancake();
+    var DAY = 86400;
+    var WINDOW2 = 30 * DAY;
+    var START = Date.UTC(2018, 0, 1) / 1e3;
+    var OVERLAP = 3600;
+    var DEEP = 45 * DAY;
+    var EVERY = 10 * 6e4;
+    var PAGE_SIZE = 100;
+    var PARALLEL = 4;
+    var NEW = [0, 17];
+    var DELETED = 7;
+    var SCHEMA2 = `
+CREATE TABLE IF NOT EXISTS pos_orders (shop_id text NOT NULL, order_id text NOT NULL, phones text[] NOT NULL, status int NOT NULL, PRIMARY KEY (shop_id, order_id));
+CREATE INDEX IF NOT EXISTS pos_orders_phones ON pos_orders USING gin (phones);
+CREATE TABLE IF NOT EXISTS pos_sync (shop_id text PRIMARY KEY, from_ts bigint NOT NULL, until_ts bigint NOT NULL);
+`;
+    module2.exports = function makePoscake2({ key, shop, pool: pool2, api, start = START, gap = 150, log = console.log }) {
+      api = api || "https://pos.pages.fm/api/v1";
+      const on = /^[\w.-]{10,2000}$/.test(key || "") && /^\d{1,20}$/.test(shop || "");
+      const state = { lastRun: null, error: "" };
+      let running = false, deepAt = 0, slim = true;
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      async function request(since, until, n) {
+        const q = new URLSearchParams({ api_key: key, page_number: n, page_size: PAGE_SIZE, updateStatus: "updated_at", startDateTime: since, endDateTime: until, include_removed: 1 });
+        if (slim) for (const f of ["id", "status", "bill_phone_number", "shipping_address", "updated_at"]) q.append("fields[]", f);
+        for (let i = 0; ; i++) {
+          await wait(gap * (i ? 10 * i : 1));
+          let r, j = null;
+          try {
+            r = await fetch(api + "/shops/" + shop + "/orders?" + q, { signal: AbortSignal.timeout(9e4) });
+            try {
+              j = await r.json();
+            } catch (e) {
+            }
+            if (r.ok && j && j.success !== false && Array.isArray(j.data)) return j;
+          } catch (e) {
+            if (i >= 3) throw new Error("Kh\xF4ng k\u1EBFt n\u1ED1i \u0111\u01B0\u1EE3c POSCake");
+            continue;
+          }
+          const code = j && j.error_code;
+          if (i >= 3 || code === 109 || !(r.status === 429 || r.status >= 500)) throw new Error("POSCake b\xE1o l\u1ED7i " + (code || "HTTP " + r.status));
+        }
+      }
+      async function getPage(since, until, n) {
+        let j = await request(since, until, n);
+        if (slim && j.data.length && (j.data[0].status === void 0 || j.data[0].id === void 0)) {
+          slim = false;
+          j = await request(since, until, n);
+        }
+        if (j.data.length && (j.data[0].status === void 0 || j.data[0].id === void 0)) throw new Error("POSCake tr\u1EA3 thi\u1EBFu tr\u1EA1ng th\xE1i \u0111\u01A1n");
+        return j;
+      }
+      async function save(list) {
+        const ids = [], st = [], ph = [], seen = /* @__PURE__ */ new Set();
+        for (const o of list) {
+          const id = String(o.id);
+          if (seen.has(id) || !Number.isInteger(Number(o.status))) continue;
+          seen.add(id);
+          ids.push(id);
+          st.push(Number(o.status));
+          ph.push([.../* @__PURE__ */ new Set([normPhone(o.bill_phone_number), normPhone(o.shipping_address && o.shipping_address.phone_number)])].filter(Boolean).join(","));
+        }
+        if (ids.length) await pool2.query(`INSERT INTO pos_orders(shop_id,order_id,status,phones) SELECT $1,i,s,CASE WHEN p='' THEN '{}'::text[] ELSE string_to_array(p,',') END FROM unnest($2::text[],$3::int[],$4::text[]) AS t(i,s,p)
+      ON CONFLICT (shop_id,order_id) DO UPDATE SET status=excluded.status, phones=excluded.phones`, [shop, ids, st, ph]);
+      }
+      async function span(since, until) {
+        const first = await getPage(since, until, 1), todo = [];
+        for (let n = 2; n <= (Number(first.total_pages) || 1); n++) todo.push(n);
+        await Promise.all(Array.from({ length: PARALLEL }, async () => {
+          for (let n; n = todo.pop(); ) await save((await getPage(since, until, n)).data);
+        }));
+        await save(first.data);
+        if (Number(first.total_pages) > 1) await save((await getPage(since, until, 1)).data);
+      }
+      const cursor = async () => (await pool2.query("SELECT from_ts::float8 AS f, until_ts::float8 AS u FROM pos_sync WHERE shop_id=$1", [shop])).rows[0];
+      async function run(now = Math.floor(Date.now() / 1e3)) {
+        if (!on || running) return;
+        running = true;
+        try {
+          const c = await cursor(), deep = now - deepAt >= DAY;
+          await span(c ? Math.min(c.u - OVERLAP, deep ? now - DEEP : now) : now - WINDOW2, now);
+          await pool2.query("INSERT INTO pos_sync(shop_id,from_ts,until_ts) VALUES($1,$2,$3) ON CONFLICT (shop_id) DO UPDATE SET until_ts=excluded.until_ts", [shop, now - WINDOW2, now]);
+          deepAt = now;
+          for (let from = c ? c.f : now - WINDOW2; from > start; ) {
+            const to = Math.max(start, from - WINDOW2);
+            await span(to, from);
+            await pool2.query("UPDATE pos_sync SET from_ts=$2 WHERE shop_id=$1", [shop, to]);
+            from = to;
+          }
+          state.error = "";
+        } catch (e) {
+          state.error = e.message;
+          log("POSCake: " + e.message);
+        } finally {
+          running = false;
+          state.lastRun = (/* @__PURE__ */ new Date()).toISOString();
+        }
+      }
+      async function lookup(list) {
+        const ds = [...new Set((Array.isArray(list) ? list : []).slice(0, 2e4).map(String))], by = /* @__PURE__ */ new Map();
+        for (const s of ds) {
+          const p = normPhone(s);
+          if (p) by.set(p, [...by.get(p) || [], s]);
+        }
+        const c = on ? await cursor() : null, out = { ok: true, on, du: !!c && c.f <= start, moi: [], xn: [] };
+        if (!on || !by.size) return out;
+        const rows = (await pool2.query(`SELECT p, bool_or(status <> ALL($3::int[])) AS xn FROM pos_orders, unnest(phones) AS p
+      WHERE shop_id=$1 AND phones && $2::text[] AND p = ANY($2::text[]) AND status <> $4 GROUP BY p`, [shop, [...by.keys()], NEW, DELETED])).rows;
+        for (const r of rows) out[r.xn ? "xn" : "moi"].push(...by.get(r.p));
+        return out;
+      }
+      async function status() {
+        const c = on ? await cursor() : null, n = (await pool2.query("SELECT count(*)::int AS n, count(*) FILTER (WHERE status = ANY($1::int[]))::int AS moi FROM pos_orders WHERE shop_id=$2", [NEW, shop || ""])).rows[0];
+        return { on, running, ...state, orders: n.n, moi: n.moi, du: !!c && c.f <= start, from: c ? new Date(c.f * 1e3).toISOString().slice(0, 10) : "" };
+      }
+      const check = async () => {
+        if (!on) throw new Error("M\xE3 kh\xF4ng \u0111\xFAng d\u1EA1ng");
+        const now = Math.floor(Date.now() / 1e3);
+        return Number((await getPage(now - DAY, now, 1)).total_entries) || 0;
+      };
+      function begin() {
+        if (on) {
+          setTimeout(run, 25e3).unref();
+          setInterval(run, EVERY).unref();
+        }
+      }
+      return { on, run, lookup, status, check, start: begin };
+    };
+    module2.exports.SCHEMA = SCHEMA2;
   }
 });
 
@@ -22875,11 +23011,12 @@ var N = require_notify();
 var makeCall = require_call();
 var makeRecord = require_record();
 var PK = require_pancake();
+var makePoscake = require_poscake();
 var PORT = Number(process.env.PORT || 3100);
 var TOKEN_SECRET = process.env.TOKEN_SECRET || "";
 var TOKEN_DAYS = 30;
 var ALLOWED_ORIGINS = String(process.env.ALLOWED_ORIGINS || "*").split(",").map((s) => s.trim()).filter(Boolean);
-var VERSION = 30;
+var VERSION = 31;
 var ROLES = ["director", "head", "manager", "employee"];
 var PARENT_ROLE = { head: "director", manager: "head", employee: "manager" };
 var ROLE_NAME = { director: "Gi\xE1m \u0111\u1ED1c", head: "Tr\u01B0\u1EDFng ph\xF2ng", manager: "Qu\u1EA3n l\xFD", employee: "Nh\xE2n vi\xEAn" };
@@ -22914,6 +23051,7 @@ CREATE INDEX IF NOT EXISTS reports_user ON reports(user_id);
 `;
 async function migrate() {
   await pool.query(SCHEMA);
+  await pool.query(makePoscake.SCHEMA);
   await pool.query(PK.SCHEMA);
   await pool.query(N.SCHEMA);
   await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS active boolean NOT NULL DEFAULT true");
@@ -22933,6 +23071,8 @@ var deny = (msg) => {
 var Call = makeCall({ url: process.env.CALL_APP_URL, secret: process.env.CALL_SECRET, AppError });
 var Rec = makeRecord({ url: process.env.CALL_APP_URL, secret: process.env.CALL_SECRET, dir: process.env.GHI_AM_DIR, base: process.env.GHI_AM_BASE });
 var Pk = PK.makePancake({ tokens: process.env.PANCAKE_TOKENS, secret: process.env.CALL_SECRET, pool, api: process.env.PANCAKE_API || void 0 });
+var posOf = (key) => makePoscake({ key, shop: process.env.POSCAKE_SHOP || "100031421", pool, api: process.env.POSCAKE_API || void 0 });
+var Pos = posOf(process.env.POSCAKE_KEY);
 var authError = (msg) => new AppError(msg || "Phi\xEAn \u0111\u0103ng nh\u1EADp \u0111\xE3 h\u1EBFt h\u1EA1n, vui l\xF2ng \u0111\u0103ng nh\u1EADp l\u1EA1i.", true);
 var str = (v) => v === null || v === void 0 ? "" : String(v);
 var num = (v) => Number(v) || 0;
@@ -23596,6 +23736,11 @@ async function handle(req, res) {
         if (pc.me.role !== "director" && pc.me.role !== "head") deny("B\u1EA1n kh\xF4ng c\xF3 quy\u1EC1n xem m\u1EE5c n\xE0y.");
         return send(res, { ok: true, pancake: await Pk.status() });
       }
+      if (url.searchParams.get("poscake")) {
+        const sc = await ctx(viewer2);
+        if (sc.me.role !== "director" && sc.me.role !== "head") deny("B\u1EA1n kh\xF4ng c\xF3 quy\u1EC1n xem m\u1EE5c n\xE0y.");
+        return send(res, { ok: true, poscake: await Pos.status() });
+      }
       if (url.searchParams.get("call")) {
         const cc = await ctx(viewer2);
         const team = cc.me.role === "manager" ? cc.users.filter((u) => canManage(cc, u.id)).map((u) => u.username) : [];
@@ -23636,6 +23781,17 @@ async function handle(req, res) {
       const file = await W.upload(await ctx(viewer2), req, { taskId: url.searchParams.get("taskId"), name: url.searchParams.get("name") });
       bumpVersion();
       return send(res, { ok: true, version: dataVersion, attachment: file });
+    }
+    if (url.pathname.endsWith("/don")) {
+      res.setHeader("Access-Control-Allow-Origin", "*");
+      let d;
+      try {
+        d = JSON.parse(await readBody(req));
+      } catch (e) {
+        throw e instanceof AppError ? e : new AppError("D\u1EEF li\u1EC7u g\u1EEDi l\xEAn kh\xF4ng h\u1EE3p l\u1EC7.");
+      }
+      if (!d || !Pk.valid(d.pk)) return send(res, { ok: false, error: "V\xE9 kh\xF4ng h\u1EE3p l\u1EC7 ho\u1EB7c \u0111\xE3 h\u1EBFt h\u1EA1n." }, 403);
+      return send(res, await Pos.lookup(d.ds));
     }
     if (url.pathname.endsWith("/pancake")) return await Pk.open(res, new URLSearchParams(await readBody(req)));
     let body;
@@ -23781,6 +23937,10 @@ function printImport(r) {
 }
 async function main() {
   const cmd = process.argv[2];
+  if (cmd === "poscake-check") {
+    console.log(await posOf(fs.readFileSync(0, "utf8").trim()).check());
+    return pool.end();
+  }
   if (cmd === "pancake-tokens") {
     const t = await PK.collectTokens(fs.readFileSync(0, "utf8").trim(), { api: process.env.PANCAKE_API || void 0, create: process.argv.includes("--create") });
     t.ok.forEach((p) => console.error("  \u2713 " + p.name));
@@ -23831,6 +23991,7 @@ async function main() {
   }).listen(PORT, () => console.log("OKR API v" + VERSION + " listening on " + PORT));
   runDueRecurring();
   setInterval(runDueRecurring, 5 * 6e4).unref();
+  Pos.start();
   Pk.start();
   Rec.start();
   runFlowSla();

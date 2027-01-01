@@ -131,7 +131,7 @@ function makePancake({ tokens, secret, pool, api, gap = 260, log = console.log }
     return { on, running, pages: pages.length, ...state, phones: r.phones, pagesWithPhones: r.pages };
   }
   function start() { if (on) { setTimeout(run, 20e3).unref(); setInterval(run, EVERY).unref(); } }
-  return { on, run, find, open, status, start, sign };
+  return { on, run, find, open, valid, status, start, sign };
 }
 
 /** Lệnh cài đặt: dùng mã tài khoản (một lần, không lưu) để lấy page_access_token của các trang. create = tạo mã cho trang chưa có. */
