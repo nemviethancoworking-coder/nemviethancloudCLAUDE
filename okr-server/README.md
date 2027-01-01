@@ -98,6 +98,11 @@ Mục **Check gọi khách** (`docs/okr/call.js`) nhúng web app Apps Script "Ch
 - **Ghép người**: cột **TÀI KHOẢN OKR** trong tab WEBAPP NHÂN VIÊN của Google Sheet. Dòng `ADMIN` là những người xem được tất cả, cách nhau bằng dấu phẩy.
 - **Cập nhật**: Apps Script và máy chủ **trước**, rồi mới hợp nhất giao diện.
 
+### Quản lý xem cuộc gọi của nhân sự dưới quyền (v27)
+- Vé của tài khoản vai trò **Quản lý** có thêm `ql` = tên đăng nhập mọi nhân sự dưới quyền (theo cấp trên trực tiếp trong app OKR). Web app gọi khách chỉ cho xem và tick khách của đúng những người này; không cấp được PIN, không thấy nhóm chưa ghép.
+- Đổi cấp trên trong app OKR thì danh sách đổi theo ở lần mở mục kế tiếp; phiên đang mở giữ danh sách cũ tối đa 6 giờ.
+- **Cập nhật**: web app Apps Script (phiên bản 5) **trước**, máy chủ sau. Phiên bản 4 từ chối vé dài hơn 600 ký tự.
+
 ## Chặn dữ liệu khi chưa đăng nhập (v26)
 - Trước v26, GET không kèm `token` vẫn trả toàn bộ nhân sự, OKR và báo cáo tuần. Từ v26 mọi GET (trừ `/health` và `?ping=1`) đều cần phiên đăng nhập hợp lệ.
 - Màn đăng nhập không còn danh sách tài khoản; app nhớ tên đăng nhập dùng gần nhất trên máy đó. Đăng xuất hoặc hết phiên thì xoá bản sao dữ liệu trong trình duyệt.

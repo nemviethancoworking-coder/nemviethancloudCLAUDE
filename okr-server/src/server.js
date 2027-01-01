@@ -37,7 +37,7 @@ const PORT = Number(process.env.PORT || 3100);
 const TOKEN_SECRET = process.env.TOKEN_SECRET || '';
 const TOKEN_DAYS = 30;
 const ALLOWED_ORIGINS = String(process.env.ALLOWED_ORIGINS || '*').split(',').map(s => s.trim()).filter(Boolean);
-const VERSION = 26;
+const VERSION = 27;
 const ROLES = ['director', 'head', 'manager', 'employee'];
 const PARENT_ROLE = { head: 'director', manager: 'head', employee: 'manager' };
 const ROLE_NAME = { director: 'Giám đốc', head: 'Trưởng phòng', manager: 'Quản lý', employee: 'Nhân viên' };
@@ -591,7 +591,9 @@ async function handle(req, res) {
         return send(res, { ok: true, nv, ...(await N.list(pool, viewer.id)) }, 200, req);
       }
       if (url.searchParams.get('call')) {                                                              // module Check gọi khách (v25): vé đăng nhập một lần
-        return send(res, { ok: true, url: Call.ticketUrl(viewer) });
+        const cc = await ctx(viewer);                                                                  // v27: Quản lý được xem cuộc gọi của nhân sự dưới quyền
+        const team = cc.me.role === 'manager' ? cc.users.filter(u => canManage(cc, u.id)).map(u => u.username) : [];
+        return send(res, { ok: true, url: Call.ticketUrl(viewer, team) });
       }
       if (url.searchParams.get('flow')) {                                                              // module Quy trình (v22): danh sách / chi tiết quy trình / job / của tôi / báo cáo
         const fp = Object.fromEntries(url.searchParams.entries());

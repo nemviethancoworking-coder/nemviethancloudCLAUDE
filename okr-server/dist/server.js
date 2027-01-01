@@ -19853,13 +19853,14 @@ var require_call = __commonJS({
       const on = /^https?:\/\//.test(url || "") && String(secret || "").length >= 32;
       return {
         on,
-        ticketUrl(user, now = Date.now()) {
+        ticketUrl(user, team = [], now = Date.now()) {
           if (!on) throw new AppError2("Module Check g\u1ECDi kh\xE1ch ch\u01B0a \u0111\u01B0\u1EE3c c\xE0i tr\xEAn m\xE1y ch\u1EE7.");
           const body = Buffer.from(JSON.stringify({
             u: user.username,
             n: user.name,
             het: Math.floor(now / 1e3) + TICKET_SECONDS,
-            ma: crypto2.randomBytes(12).toString("hex")
+            ma: crypto2.randomBytes(12).toString("hex"),
+            ...team.length ? { ql: team } : {}
           })).toString("base64url");
           const sig = crypto2.createHmac("sha256", secret).update(body).digest("base64url");
           return url + (url.includes("?") ? "&" : "?") + "ve=" + body + "." + sig;
@@ -22382,7 +22383,7 @@ var PORT = Number(process.env.PORT || 3100);
 var TOKEN_SECRET = process.env.TOKEN_SECRET || "";
 var TOKEN_DAYS = 30;
 var ALLOWED_ORIGINS = String(process.env.ALLOWED_ORIGINS || "*").split(",").map((s) => s.trim()).filter(Boolean);
-var VERSION = 26;
+var VERSION = 27;
 var ROLES = ["director", "head", "manager", "employee"];
 var PARENT_ROLE = { head: "director", manager: "head", employee: "manager" };
 var ROLE_NAME = { director: "Gi\xE1m \u0111\u1ED1c", head: "Tr\u01B0\u1EDFng ph\xF2ng", manager: "Qu\u1EA3n l\xFD", employee: "Nh\xE2n vi\xEAn" };
@@ -23086,7 +23087,9 @@ async function handle(req, res) {
         return send(res, { ok: true, nv, ...await N.list(pool, viewer2.id) }, 200, req);
       }
       if (url.searchParams.get("call")) {
-        return send(res, { ok: true, url: Call.ticketUrl(viewer2) });
+        const cc = await ctx(viewer2);
+        const team = cc.me.role === "manager" ? cc.users.filter((u) => canManage(cc, u.id)).map((u) => u.username) : [];
+        return send(res, { ok: true, url: Call.ticketUrl(viewer2, team) });
       }
       if (url.searchParams.get("flow")) {
         const fp = Object.fromEntries(url.searchParams.entries());

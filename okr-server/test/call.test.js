@@ -57,3 +57,25 @@ test('máy chủ chưa cài module: báo rõ, phần còn lại vẫn chạy', a
   const s = await login(off); assert.equal(s.ok, true);
   const j = await call(off, s.token); assert.equal(j.ok, false); assert.match(j.error, /chưa được cài/); assert.ok(!j.auth);
 });
+test('v27: vé của Quản lý kèm đúng nhân sự dưới quyền; nhân viên và Giám đốc thì không có', async () => {
+  const c = client(DBNAME);
+  await c.connect();
+  const ph = (await c.query("SELECT pass_hash FROM users WHERE username='sep'")).rows[0].pass_hash;
+  const them = (id, role, boss) => c.query('INSERT INTO users(id,username,pass_hash,name,role,manager_id) VALUES($1,$1,$2,$1,$3,$4)', [id, ph, role, boss]);
+  const ve = async u => {
+    const s = await (await fetch(on, { method: 'POST', body: JSON.stringify({ action: 'login', payload: { username: u, password: 'secret1' } }) })).json();
+    const j = await call(on, s.token);
+    return JSON.parse(Buffer.from(new URL(j.url).searchParams.get('ve').split('.')[0], 'base64url'));
+  };
+  try {
+    const sep = (await c.query("SELECT id FROM users WHERE username='sep'")).rows[0].id;
+    await them('tp', 'head', sep); await them('ql1', 'manager', 'tp'); await them('ql2', 'manager', 'tp'); await them('ql3', 'manager', 'tp');
+    await them('nv1', 'employee', 'ql1'); await them('nv2', 'employee', 'ql1'); await them('nv3', 'employee', 'ql2');
+    assert.deepEqual((await ve('ql1')).ql.sort(), ['nv1', 'nv2']);
+    assert.deepEqual((await ve('ql2')).ql, ['nv3']);
+    for (const u of ['ql3', 'nv1', 'tp', 'sep']) assert.equal((await ve(u)).ql, undefined);
+    await c.query("UPDATE users SET manager_id='ql2' WHERE id='nv2'");               // đổi cấp trên trong OKR thì vé sau đổi theo
+    assert.deepEqual((await ve('ql1')).ql, ['nv1']);
+    assert.deepEqual((await ve('ql2')).ql.sort(), ['nv2', 'nv3']);
+  } finally { await c.end(); }
+});
