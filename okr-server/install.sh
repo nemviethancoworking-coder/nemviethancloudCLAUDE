@@ -69,6 +69,13 @@ elif [ -z "$(getenv SMTP_PASS)" ]; then
   if [ -n "$P" ]; then setenv SMTP_PASS "$(printf '%s' "$P" | tr -d ' ')"; else warn "Chưa có mật khẩu ứng dụng → email thông báo đang TẮT. Bật sau: SMTP_PASS=xxxx chạy lại install.sh."; fi
 fi
 
+# Module Check gọi khách: link web app Apps Script (.../exec) và khoá ký vé. Thiếu link thì module tắt, app vẫn chạy.
+[ -n "$(getenv CALL_SECRET)" ] || setenv CALL_SECRET "$(rand 64)"
+if [ -n "${CALL_APP_URL:-}" ]; then
+  setenv CALL_APP_URL "$CALL_APP_URL"
+  ok "Đã bật module Check gọi khách. Xem khoá để dán vào Apps Script (thuộc tính OKR_BI_MAT): grep CALL_SECRET $DIR/.env"
+fi
+
 pick_image() {  # 1) ảnh đã có sẵn trên máy  2) tải về (tối đa 3 phút mỗi nguồn, có hiện tiến độ)
   local img
   for img in "$@"; do docker image inspect "$img" >/dev/null 2>&1 && { echo "$img"; return; }; done

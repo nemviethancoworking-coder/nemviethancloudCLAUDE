@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="theme-color" content="#2f6fed">
-<meta name="app-build" content="2026-11-24-v23">
+<meta name="app-build" content="2027-01-01-v25">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -502,6 +502,7 @@ Object.assign(window, { RT, richEditor, richGet, richSet, richHtml, richPlain, r
 </script>
 <script src="work.js?v=24"></script>
 <script src="flow.js?v=23"></script>
+<script src="call.js?v=25"></script>
 <script>
 /* ============================================================
    HỆ THỐNG QUẢN TRỊ OKRs & BÁO CÁO TUẦN — Single-file app (v4)
@@ -775,7 +776,7 @@ function scheduleRefresh(){ clearTimeout(refreshTimer); refreshTimer = setTimeou
 }
 /* Token hết hạn / không hợp lệ → đăng xuất, yêu cầu đăng nhập lại. */
 function forceLogout(msg){
-  localStorage.removeItem(SESSION_KEY); sync.version = null; W.reset(); Fl.reset(); ntReset();
+  localStorage.removeItem(SESSION_KEY); sync.version = null; W.reset(); Fl.reset(); Call.reset(); ntReset();
   if(online() && DB){ DB.tasks = []; save(); }
   document.getElementById('modal').innerHTML = '';
   render(); toast(msg || 'Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.', 'error');
@@ -1061,6 +1062,7 @@ const progressBar = (pct, bar='bg-base-500', h='h-2') => `<div class="w-full ${h
 
 /* ---------- Icons ---------- */
 const I = {
+  phone:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.8 19.8 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg>',
   qa:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v10H10l-4 4v-4H4z"/><path d="M9 10l2 2 4-4"/></svg>',
   bell:'<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 10-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 01-3.46 0"/></svg>',
   dash:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>',
@@ -1112,10 +1114,10 @@ const modalHeader = (title, sub='') => `
 function render(){
   const app = document.getElementById('app');
   buildIndex();
-  if(!session() || !me()){ document.body.classList.remove('menu-open'); app.innerHTML = viewLogin(); return; }
+  if(!session() || !me()){ document.body.classList.remove('menu-open'); app.innerHTML = viewLogin(); Call.sync(); return; }
   if(state.view === 'people' && !isDir()) state.view = 'dashboard';
-  const views = { dashboard: viewDashboard, okrs: viewOKRs, checkin: viewCheckin, tasks: viewTasks, flow: () => Fl.view(), qa: viewQA, people: viewPeople };
-  const titles = { dashboard:'Tổng quan OKRs', okrs:'Quản lý OKR', checkin:'Báo cáo tuần', tasks:'Quản lý công việc', flow:'Quy trình', qa:'Hỏi đáp', people:'Nhân sự & phân quyền' };
+  const views = { dashboard: viewDashboard, okrs: viewOKRs, checkin: viewCheckin, tasks: viewTasks, flow: () => Fl.view(), call: Call.view, qa: viewQA, people: viewPeople };
+  const titles = { dashboard:'Tổng quan OKRs', okrs:'Quản lý OKR', checkin:'Báo cáo tuần', tasks:'Quản lý công việc', flow:'Quy trình', call:'Check gọi khách', qa:'Hỏi đáp', people:'Nhân sự & phân quyền' };
   if(!curCycle()) { DB.cycles.push({ id:uid(), name:'Chu kỳ mới', start:toISO(new Date()), end:toISO(addDays(new Date(), 90)), active:true }); save(); }
   state.cycleId = curCycle().id;
   const u = me(), cyc = curCycle(), ci = cycleInfo(cyc), pc = pendingCount(), oc = okrPendingCount();
@@ -1139,6 +1141,7 @@ function render(){
         ${navItem('checkin', I.report, 'Báo cáo tuần', pc)}
         ${navItem('tasks', I.task, 'Quản lý công việc')}
         ${navItem('flow', I.flow, 'Quy trình')}
+        ${navItem('call', I.phone, 'Check gọi khách')}
         ${navItem('qa', I.qa, 'Hỏi đáp')}
         ${isDir() ? navItem('people', I.users, 'Nhân sự & phân quyền') : ''}
         <div class="pt-4">
@@ -1181,10 +1184,11 @@ function render(){
       <div class="flex-1 overflow-y-auto p-6 fade-in" id="content">${views[state.view]()}</div>
       <nav class="tabbar" aria-label="Điều hướng">
         ${tabItem('dashboard', I.dash, 'Tổng quan')}${tabItem('okrs', I.flag, 'OKR', oc)}${tabItem('checkin', I.report, 'Báo cáo', pc)}${tabItem('tasks', I.task, 'Công việc')}${tabItem('flow', I.flow, 'Quy trình')}
-        <div class="tab-item ${state.view === 'people' ? 'active' : ''}" onclick="A.menu()">${menuIcon}<span>Menu</span></div>
+        <div class="tab-item ${['people', 'call'].includes(state.view) ? 'active' : ''}" onclick="A.menu()">${menuIcon}<span>Menu</span></div>
       </nav>
     </main>
   </div>`;
+  Call.sync();
 }
 
 /* ---------- Màn hình đăng nhập ---------- */
@@ -1806,7 +1810,7 @@ const A = {
     setSession(u.id, tk); state = { ...state, view:'dashboard', reportId:null, dashUser:'all', ckUser:'all', ckWeek:'all', taskStatus:'all', taskUser:'all', okrUser:'all', okrStatus:'all' };
     render(); toast(`Xin chào, ${u.name}!`, 'info'); ntFetch();
   },
-  logout(){ localStorage.removeItem(SESSION_KEY); sync.version = null; W.reset(); Fl.reset(); ntReset(); if(online()){ DB.tasks = []; save(); } render(); },
+  logout(){ localStorage.removeItem(SESSION_KEY); sync.version = null; W.reset(); Fl.reset(); Call.reset(); ntReset(); if(online()){ DB.tasks = []; save(); } render(); },
   refresh(){ refreshFromServer(false); if(state.view === 'tasks'){ W.reload(); Fl.ensureTodos(true); } else if(state.view === 'flow') Fl.reload(); },
   selectReport(id){ state.reportId = id; render(); if(window.matchMedia && matchMedia('(max-width:1023px)').matches){ const d = document.getElementById('report-detail'); if(d) d.scrollIntoView({ block:'start' }); } },
   /* Hộp thông báo (v14) */

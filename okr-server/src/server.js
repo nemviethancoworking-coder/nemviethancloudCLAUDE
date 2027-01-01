@@ -1,5 +1,6 @@
 /**
  * OKR Weekly — API máy chủ (Node.js + PostgreSQL), thay cho Apps Script (Code.gs v4).
+ * v25: module Check gọi khách: GET ?call=1 cấp link kèm vé đăng nhập một lần cho web app Apps Script. Xem src/call.js.
  * v22: module Quy trình kiểu Base Workflow (src/flow.js): quy trình → giai đoạn → job, SLA, todo bắt buộc, trường tuỳ chỉnh, chuyển tiếp giữa quy trình, báo cáo.
  *      GET ?flow=list|wf|job|mine|activity|report, POST /flow-upload (tệp đính kèm job), 6 loại thông báo mới (wf*), quét quá hạn SLA nền.
  * v14: hộp thông báo trong app (chuông ở đầu trang): bảng notifications, GET ?notif=1 (kèm nv=<dấu phiên bản> để bỏ qua khi chưa có gì mới), hành động notifMark / notifRemove (không làm đổi phiên bản dữ liệu chung). Xem src/notify.js.
@@ -30,12 +31,13 @@ const gzipAsync = promisify(zlib.gzip);
 const { Pool } = require('pg');
 const makeMail = require('./mail');
 const N = require('./notify');
+const makeCall = require('./call');
 
 const PORT = Number(process.env.PORT || 3100);
 const TOKEN_SECRET = process.env.TOKEN_SECRET || '';
 const TOKEN_DAYS = 30;
 const ALLOWED_ORIGINS = String(process.env.ALLOWED_ORIGINS || '*').split(',').map(s => s.trim()).filter(Boolean);
-const VERSION = 23;
+const VERSION = 25;
 const ROLES = ['director', 'head', 'manager', 'employee'];
 const PARENT_ROLE = { head: 'director', manager: 'head', employee: 'manager' };
 const ROLE_NAME = { director: 'Giám đốc', head: 'Trưởng phòng', manager: 'Quản lý', employee: 'Nhân viên' };
@@ -80,6 +82,7 @@ async function migrate() {
 /* ---------------- Tiện ích ---------------- */
 class AppError extends Error { constructor(msg, auth) { super(msg); this.auth = !!auth; } }
 const deny = msg => { throw new AppError(msg || 'Bạn không có quyền thực hiện thao tác này.'); };
+const Call = makeCall({ url: process.env.CALL_APP_URL, secret: process.env.CALL_SECRET, AppError });
 const authError = msg => new AppError(msg || 'Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.', true);
 const str = v => (v === null || v === undefined) ? '' : String(v);
 const num = v => Number(v) || 0;
@@ -587,6 +590,10 @@ async function handle(req, res) {
         const nv = stampOf(viewer.id);
         if (url.searchParams.get('nv') === nv) return send(res, { ok: true, unchanged: true, nv });
         return send(res, { ok: true, nv, ...(await N.list(pool, viewer.id)) }, 200, req);
+      }
+      if (url.searchParams.get('call')) {                                                              // module Check gọi khách (v25): vé đăng nhập một lần
+        if (!viewer) throw authError('Vui lòng đăng nhập lại để tiếp tục.');
+        return send(res, { ok: true, url: Call.ticketUrl(viewer) });
       }
       if (url.searchParams.get('flow')) {                                                              // module Quy trình (v22): danh sách / chi tiết quy trình / job / của tôi / báo cáo
         if (!viewer) throw authError('Vui lòng đăng nhập lại để tiếp tục.');

@@ -19843,6 +19843,32 @@ CREATE INDEX IF NOT EXISTS notifications_user ON notifications(user_id, seq DESC
   }
 });
 
+// src/call.js
+var require_call = __commonJS({
+  "src/call.js"(exports2, module2) {
+    "use strict";
+    var crypto2 = require("crypto");
+    var TICKET_SECONDS = 120;
+    module2.exports = function makeCall2({ url, secret, AppError: AppError2 }) {
+      const on = /^https?:\/\//.test(url || "") && String(secret || "").length >= 32;
+      return {
+        on,
+        ticketUrl(user, now = Date.now()) {
+          if (!on) throw new AppError2("Module Check g\u1ECDi kh\xE1ch ch\u01B0a \u0111\u01B0\u1EE3c c\xE0i tr\xEAn m\xE1y ch\u1EE7.");
+          const body = Buffer.from(JSON.stringify({
+            u: user.username,
+            n: user.name,
+            het: Math.floor(now / 1e3) + TICKET_SECONDS,
+            ma: crypto2.randomBytes(12).toString("hex")
+          })).toString("base64url");
+          const sig = crypto2.createHmac("sha256", secret).update(body).digest("base64url");
+          return url + (url.includes("?") ? "&" : "?") + "ve=" + body + "." + sig;
+        }
+      };
+    };
+  }
+});
+
 // src/work.js
 var require_work = __commonJS({
   "src/work.js"(exports2, module2) {
@@ -22351,11 +22377,12 @@ var gzipAsync = promisify(zlib.gzip);
 var { Pool } = require_lib2();
 var makeMail = require_mail();
 var N = require_notify();
+var makeCall = require_call();
 var PORT = Number(process.env.PORT || 3100);
 var TOKEN_SECRET = process.env.TOKEN_SECRET || "";
 var TOKEN_DAYS = 30;
 var ALLOWED_ORIGINS = String(process.env.ALLOWED_ORIGINS || "*").split(",").map((s) => s.trim()).filter(Boolean);
-var VERSION = 23;
+var VERSION = 25;
 var ROLES = ["director", "head", "manager", "employee"];
 var PARENT_ROLE = { head: "director", manager: "head", employee: "manager" };
 var ROLE_NAME = { director: "Gi\xE1m \u0111\u1ED1c", head: "Tr\u01B0\u1EDFng ph\xF2ng", manager: "Qu\u1EA3n l\xFD", employee: "Nh\xE2n vi\xEAn" };
@@ -22405,6 +22432,7 @@ var AppError = class extends Error {
 var deny = (msg) => {
   throw new AppError(msg || "B\u1EA1n kh\xF4ng c\xF3 quy\u1EC1n th\u1EF1c hi\u1EC7n thao t\xE1c n\xE0y.");
 };
+var Call = makeCall({ url: process.env.CALL_APP_URL, secret: process.env.CALL_SECRET, AppError });
 var authError = (msg) => new AppError(msg || "Phi\xEAn \u0111\u0103ng nh\u1EADp \u0111\xE3 h\u1EBFt h\u1EA1n, vui l\xF2ng \u0111\u0103ng nh\u1EADp l\u1EA1i.", true);
 var str = (v) => v === null || v === void 0 ? "" : String(v);
 var num = (v) => Number(v) || 0;
@@ -23057,6 +23085,10 @@ async function handle(req, res) {
         const nv = stampOf(viewer2.id);
         if (url.searchParams.get("nv") === nv) return send(res, { ok: true, unchanged: true, nv });
         return send(res, { ok: true, nv, ...await N.list(pool, viewer2.id) }, 200, req);
+      }
+      if (url.searchParams.get("call")) {
+        if (!viewer2) throw authError("Vui l\xF2ng \u0111\u0103ng nh\u1EADp l\u1EA1i \u0111\u1EC3 ti\u1EBFp t\u1EE5c.");
+        return send(res, { ok: true, url: Call.ticketUrl(viewer2) });
       }
       if (url.searchParams.get("flow")) {
         if (!viewer2) throw authError("Vui l\xF2ng \u0111\u0103ng nh\u1EADp l\u1EA1i \u0111\u1EC3 ti\u1EBFp t\u1EE5c.");

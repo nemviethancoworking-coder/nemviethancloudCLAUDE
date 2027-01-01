@@ -95,9 +95,9 @@ describe('Module Quy trình (v22)', () => {
     other = await mk('uo', 'other', 'employee', mgr.id);
   });
 
-  test('Ping báo version 23', async () => {
+  test('Ping báo version 25', async () => {
     const r = await (await fetch(BASE + '?ping=1')).json();
-    assert.equal(r.version, 23);
+    assert.equal(r.version, 25);
   });
 
   test('Cần đăng nhập mới đọc được dữ liệu Quy trình', async () => {
